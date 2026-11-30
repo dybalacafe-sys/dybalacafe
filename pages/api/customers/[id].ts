@@ -69,6 +69,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
                 ...(address !== undefined && { address: address ? String(address).trim() : null }),
                 ...(type !== undefined && { type }),
                 ...(creditLimit !== undefined && { creditLimit: Math.max(0, Number(creditLimit)) }),
+                updatedById: user.userId,
             },
         })
         return res.status(200).json(updated)

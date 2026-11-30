@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from 'next'
 import { withAuth, JWTPayload, getOutletIdFromRequest } from '@/lib/auth'
 import { can } from '@/lib/permissions'
 import { purchasesService } from '@/lib/services/purchases.service'
+import { handleMutationError } from '@/lib/apiError'
 
 async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPayload) {
   if (req.method !== 'POST') {
@@ -12,14 +13,21 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
     return res.status(403).json({ error: 'Forbidden: Insufficient permissions to record supplier payments' })
   }
 
+  if (req.body?.outletId && ['ADMIN', 'SUPER_ADMIN'].includes(user.role)) {
+    req.headers['x-outlet-id'] = String(req.body.outletId)
+  }
+
   const outletId = await getOutletIdFromRequest(req, user)
-  const { supplierId, amount, note, date } = req.body
+  const { supplierId, purchaseId, amount, method, note, date } = req.body
 
   try {
     const result = await purchasesService.allocatePayment({
       outletId,
       supplierId: Number(supplierId),
+      purchaseId: purchaseId ? Number(purchaseId) : undefined,
       amount: Number(amount),
+      method: typeof method === 'string' ? method : 'cash',
+      recordedById: user.userId,
       note,
       date,
     })
@@ -31,7 +39,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
       newRemainingDue: result.newRemainingDue,
     })
   } catch (err: unknown) {
-    return res.status(400).json({ error: err instanceof Error ? err.message : 'Payment allocation failed' })
+    return handleMutationError(res, err, '/api/purchases/payment', 'Payment allocation failed')
   }
 }
 

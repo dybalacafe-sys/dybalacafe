@@ -3,6 +3,9 @@ import { NextApiRequest, NextApiResponse } from 'next'
 import { withAuth, JWTPayload } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { can } from '@/lib/permissions'
+import { handleMutationError } from '@/lib/apiError'
+import { assertCustomerCreditAvailable, lockCustomerForUpdate } from '@/lib/credit'
+import { lockTableSessionForUpdate } from '@/lib/dbLocks'
 
 const POINTS_PER_AMOUNT = 10
 
@@ -63,92 +66,106 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
 
         const outletId = session.table.outletId
 
-        // Aggregate all items across all rounds
-        const productQtyMap = new Map<number, number>()
-        for (const order of session.orders) {
-            for (const item of order.items) {
-                if (!item.productId) continue
-                const existing = productQtyMap.get(item.productId) || 0
-                productQtyMap.set(item.productId, existing + item.quantity)
-            }
-        }
+        try {
+            // Transaction: lock session & customer rows, compute latest rounds/totals, deduct stock atomically
+            const closed = await prisma.$transaction(async (tx) => {
+                const lockedSession = await lockTableSessionForUpdate(tx, id)
+                if (!lockedSession) {
+                    throw new Error('Session not found')
+                }
+                if (lockedSession.status === 'CLOSED') {
+                    throw new Error('Session already closed or being processed by another cashier')
+                }
 
-        // 1. Batch fetch all products in cart (Eliminate N+1 queries)
-        const productIds = Array.from(productQtyMap.keys())
-        const products = await prisma.product.findMany({
-            where: { id: { in: productIds } },
-            include: {
-                outletProducts: { where: { outletId } },
-                recipeItems: {
+                const txSession = await tx.tableSession.findUnique({
+                    where: { id },
                     include: {
-                        ingredient: {
-                            include: { outletProducts: { where: { outletId } } },
+                        table: true,
+                        orders: {
+                            orderBy: { roundNumber: 'asc' },
+                            include: { items: true },
                         },
                     },
-                },
-            },
-        })
-        const productMap = new Map(products.map((p) => [p.id, p]))
-
-        // Validate stock availability
-        const recipeMap = new Map<number, Array<{ ingredientId: number; quantity: number; unit: string }>>()
-        for (const [productId, totalQty] of Array.from(productQtyMap.entries())) {
-            const product = productMap.get(productId)
-            if (!product) return res.status(400).json({ error: `Product #${productId} not found` })
-
-            const prodStock = product.outletProducts[0]?.stock ?? 0
-            if (prodStock < totalQty) {
-                return res.status(400).json({
-                    error: `Insufficient stock for ${product.name} (need ${totalQty}, have ${prodStock})`,
                 })
-            }
-            for (const ri of product.recipeItems) {
-                const needed = ri.quantity * totalQty
-                const ingStock = ri.ingredient.outletProducts[0]?.stock ?? 0
-                if (ingStock < needed) {
-                    return res.status(400).json({
-                        error: `Not enough ${ri.ingredient.name} (need ${needed} ${ri.unit}, have ${ingStock})`,
-                    })
+                if (!txSession) throw new Error('Session not found')
+
+                // Aggregate all items across all rounds inside transaction
+                const productQtyMap = new Map<number, number>()
+                for (const order of txSession.orders) {
+                    for (const item of order.items) {
+                        if (!item.productId) continue
+                        const existing = productQtyMap.get(item.productId) || 0
+                        productQtyMap.set(item.productId, existing + item.quantity)
+                    }
                 }
-            }
-            if (product.recipeItems.length > 0) {
-                recipeMap.set(productId, product.recipeItems.map(ri => ({
-                    ingredientId: ri.ingredientId,
-                    quantity: ri.quantity,
-                    unit: ri.unit,
-                })))
-            }
-        }
 
-        // Calculate totals
-        const subtotal = session.orders.reduce((sum, order) => {
-            return sum + order.items.reduce((iSum, item) => iSum + item.subtotal, 0)
-        }, 0)
+                // Batch fetch products & recipes inside transaction
+                const productIds = Array.from(productQtyMap.keys())
+                const products = productIds.length > 0
+                    ? await tx.product.findMany({
+                        where: { id: { in: productIds } },
+                        include: {
+                            outletProducts: { where: { outletId } },
+                            recipeItems: {
+                                include: {
+                                    ingredient: {
+                                        include: { outletProducts: { where: { outletId } } },
+                                    },
+                                },
+                            },
+                        },
+                    })
+                    : []
+                const productMap = new Map(products.map((p) => [p.id, p]))
 
-        const discountAmt = Math.max(0, Math.min(Number(discount) || 0, subtotal))
-        const grandTotal = Math.max(0, subtotal - discountAmt)
-        const pointsEarned = Math.floor(grandTotal / POINTS_PER_AMOUNT)
+                const recipeMap = new Map<number, Array<{ ingredientId: number; quantity: number; unit: string }>>()
+                for (const [productId, totalQty] of Array.from(productQtyMap.entries())) {
+                    const product = productMap.get(productId)
+                    if (!product) throw new Error(`Product #${productId} not found`)
 
-        const paid = Math.max(0, Number(paidAmount) || 0)
-        const creditAmount = Math.max(0, grandTotal - paid)
+                    const prodStock = product.outletProducts[0]?.stock ?? 0
+                    if (prodStock < totalQty) {
+                        throw new Error(`Insufficient stock for ${product.name} (need ${totalQty}, have ${prodStock})`)
+                    }
+                    for (const ri of product.recipeItems) {
+                        const needed = ri.quantity * totalQty
+                        const ingStock = ri.ingredient.outletProducts[0]?.stock ?? 0
+                        if (ingStock < needed) {
+                            throw new Error(`Not enough ${ri.ingredient.name} (need ${needed} ${ri.unit}, have ${ingStock})`)
+                        }
+                    }
+                    if (product.recipeItems.length > 0) {
+                        recipeMap.set(productId, product.recipeItems.map(ri => ({
+                            ingredientId: ri.ingredientId,
+                            quantity: ri.quantity,
+                            unit: ri.unit,
+                        })))
+                    }
+                }
 
-        if (creditAmount > 0) {
-            if (!session.customerId) {
-                return res.status(400).json({ error: 'Credit requires a linked customer' })
-            }
-            const customer = await prisma.customer.findUnique({ where: { id: session.customerId } })
-            if (!customer) return res.status(404).json({ error: 'Customer not found' })
-            const availableCredit = customer.creditLimit - customer.creditUsed
-            if (creditAmount > availableCredit) {
-                return res.status(400).json({
-                    error: `Insufficient credit limit. Available: NPR ${availableCredit.toLocaleString()}, Requested: NPR ${creditAmount.toLocaleString()}`,
-                })
-            }
-        }
+                // Calculate totals from locked session orders
+                const subtotal = txSession.orders.reduce((sum, order) => {
+                    return sum + order.items.reduce((iSum, item) => iSum + item.subtotal, 0)
+                }, 0)
 
-        try {
-            // Transaction: close session conditionally on status 'OPEN', deduct stock atomically, award points
-            const closed = await prisma.$transaction(async (tx) => {
+                const discountAmt = Math.max(0, Math.min(Number(discount) || 0, subtotal))
+                const grandTotal = Math.max(0, subtotal - discountAmt)
+                const pointsEarned = Math.floor(grandTotal / POINTS_PER_AMOUNT)
+
+                const paid = Math.max(0, Number(paidAmount) || 0)
+                const creditAmount = Math.max(0, grandTotal - paid)
+
+                if (creditAmount > 0) {
+                    if (!txSession.customerId) {
+                        throw new Error('Credit requires a linked customer')
+                    }
+                    const lockedCustomer = await lockCustomerForUpdate(tx, txSession.customerId)
+                    if (!lockedCustomer) {
+                        throw new Error('Customer not found')
+                    }
+                    assertCustomerCreditAvailable(lockedCustomer, creditAmount)
+                }
+
                 const closeResult = await tx.tableSession.updateMany({
                     where: { id, status: 'OPEN' },
                     data: {
@@ -162,7 +179,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
                         creditAmount,
                         creditPaid: creditAmount === 0,
                         paymentMethod: paymentMethod || 'cash',
-                        note: note || session.note,
+                        note: note || txSession.note,
                     },
                 })
 
@@ -170,7 +187,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
                     throw new Error('Session already closed or being processed by another cashier')
                 }
 
-                // Atomic conditional stock updates (aggregated per productId)
+                // Atomic conditional stock updates (aggregated per productId and ordered to avoid deadlocks)
                 const stockDecrements = new Map<number, { qty: number; label: string }>()
                 const stockLogs: { outletId: number; productId: number; type: string; quantity: number; note: string }[] = []
 
@@ -191,7 +208,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
                         productId,
                         type: 'OUT',
                         quantity: totalQty,
-                        note: `Table Session #${id} (${session.table.name})`,
+                        note: `Table Session #${id} (${txSession.table.name})`,
                     })
 
                     const recipe = recipeMap.get(productId)
@@ -210,25 +227,24 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
                     }
                 }
 
-                await Promise.all(
-                    Array.from(stockDecrements.entries()).map(async ([productId, { qty, label }]) => {
-                        const updatedStock = await tx.outletProduct.updateMany({
-                            where: { outletId, productId, stock: { gte: qty } },
-                            data: { stock: { decrement: qty } },
-                        })
-                        if (updatedStock.count === 0) {
-                            throw new Error(`Insufficient stock for ${label} in concurrent checkout`)
-                        }
+                const sortedDecrements = Array.from(stockDecrements.entries()).sort(([a], [b]) => a - b)
+                for (const [productId, { qty, label }] of sortedDecrements) {
+                    const updatedStock = await tx.outletProduct.updateMany({
+                        where: { outletId, productId, stock: { gte: qty } },
+                        data: { stock: { decrement: qty } },
                     })
-                )
+                    if (updatedStock.count === 0) {
+                        throw new Error(`Insufficient stock for ${label} in concurrent checkout`)
+                    }
+                }
 
                 if (stockLogs.length > 0) {
                     await tx.stockLog.createMany({ data: stockLogs })
                 }
 
-                if (session.customerId) {
+                if (txSession.customerId) {
                     await tx.customer.update({
-                        where: { id: session.customerId },
+                        where: { id: txSession.customerId },
                         data: {
                             points: { increment: pointsEarned },
                             creditUsed: { increment: creditAmount },
@@ -257,11 +273,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
 
             return res.status(200).json(closed)
         } catch (err: unknown) {
-            const msg = err instanceof Error ? err.message : 'Checkout failed'
-            if (msg.includes('already closed')) {
-                return res.status(409).json({ error: msg })
-            }
-            return res.status(400).json({ error: msg })
+            return handleMutationError(res, err, '/api/table-sessions/[id]', 'Checkout failed', ['already closed'])
         }
     }
 

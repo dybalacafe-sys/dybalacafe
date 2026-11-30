@@ -3,7 +3,7 @@ import { useEffect, useState, useCallback, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import Layout from '@/components/Layout'
 import { useAuth, apiFetch } from '@/lib/AuthContext'
-import { printReceiptHtml, formatBillNumber } from '@/lib/printReceipt'
+import { printReceiptHtml, formatBillNumber, escapeHtml } from '@/lib/printReceipt'
 import { TableSkeleton, CardGridSkeleton } from '@/components/Skeleton'
 import toast from 'react-hot-toast'
 import {
@@ -117,7 +117,7 @@ function buildKitchenHtml(session: SessionDetail, latestRound: TableOrderRound |
     const items = latestRound?.items ?? []
     const rows = items.map(item => `
     <tr>
-      <td style="font-weight:bold;text-transform:uppercase;font-size:14px;">${item.name}</td>
+      <td style="font-weight:bold;text-transform:uppercase;font-size:14px;">${escapeHtml(item.name)}</td>
       <td class="right" style="font-size:18px;">${item.quantity}</td>
     </tr>
   `).join('')
@@ -125,11 +125,11 @@ function buildKitchenHtml(session: SessionDetail, latestRound: TableOrderRound |
     return `
     <div class="center" style="border-bottom:2px dashed #000;padding-bottom:8px;margin-bottom:8px;">
       <div class="bold large">🍽 KITCHEN ORDER</div>
-      <div class="bold xlarge">${session.table.name}</div>
-      <div>Round #${latestRound?.roundNumber ?? ''}</div>
-      <div class="small">${latestRound ? fmtDate(latestRound.createdAt) : ''}</div>
+      <div class="bold xlarge">${escapeHtml(session.table.name)}</div>
+      <div>Round #${escapeHtml(latestRound?.roundNumber ?? '')}</div>
+      <div class="small">${latestRound ? escapeHtml(fmtDate(latestRound.createdAt)) : ''}</div>
     </div>
-    ${latestRound?.note ? `<div class="note-box">NOTE: ${latestRound.note}</div>` : ''}
+    ${latestRound?.note ? `<div class="note-box">NOTE: ${escapeHtml(latestRound.note)}</div>` : ''}
     <table>
       <thead><tr><th>ITEM</th><th class="right">QTY</th></tr></thead>
       <tbody>${rows}</tbody>
@@ -145,7 +145,7 @@ function buildWaiterHtml(session: SessionDetail): string {
     const rounds = session.orders.map(order => {
         const itemRows = order.items.map(item => `
       <div class="row">
-        <span>${item.name} × ${item.quantity}</span>
+        <span>${escapeHtml(item.name)} × ${item.quantity}</span>
         <span>NPR ${item.subtotal.toLocaleString()}</span>
       </div>
     `).join('')
@@ -163,11 +163,11 @@ function buildWaiterHtml(session: SessionDetail): string {
     return `
     <div class="center" style="border-bottom:2px dashed #000;padding-bottom:8px;margin-bottom:8px;">
       <div class="bold large">BILL / RECEIPT</div>
-      <div class="bold xlarge">${session.table.name}</div>
-      ${session.customerName ? `<div>Guest: ${session.customerName}</div>` : ''}
-      <div class="small">Opened: ${fmtDate(session.openedAt)}</div>
-      ${session.closedAt ? `<div class="small">Closed: ${fmtDate(session.closedAt)}</div>` : ''}
-      <div class="small">Server: ${session.openedBy.name}</div>
+      <div class="bold xlarge">${escapeHtml(session.table.name)}</div>
+      ${session.customerName ? `<div>Guest: ${escapeHtml(session.customerName)}</div>` : ''}
+      <div class="small">Opened: ${escapeHtml(fmtDate(session.openedAt))}</div>
+      ${session.closedAt ? `<div class="small">Closed: ${escapeHtml(fmtDate(session.closedAt))}</div>` : ''}
+      <div class="small">Server: ${escapeHtml(session.openedBy.name)}</div>
     </div>
 
     ${rounds}
@@ -179,7 +179,7 @@ function buildWaiterHtml(session: SessionDetail): string {
     <div class="row-bold" style="font-size:15px;">
       <span>TOTAL</span><span>NPR ${grandTotal.toLocaleString()}</span>
     </div>
-    <div class="row small muted"><span>Payment</span><span style="text-transform:capitalize;">${session.paymentMethod}</span></div>
+    <div class="row small muted"><span>Payment</span><span style="text-transform:capitalize;">${escapeHtml(session.paymentMethod)}</span></div>
 
     <div class="center" style="margin-top:14px;">Thank you for dining with us!</div>
     <div class="center small muted">*** CUSTOMER COPY ***</div>
@@ -242,7 +242,7 @@ export default function TableOrdersPage() {
     // ── Data fetching ──
 
     const fetchTables = useCallback(async () => {
-        if (!token) return
+        if (!token || !selectedOutlet?.id) return
         setTablesLoading(true)
         try {
             const data = await apiFetch('/api/tables', {}, token)
@@ -250,13 +250,13 @@ export default function TableOrdersPage() {
         } finally {
             setTablesLoading(false)
         }
-    }, [token])
+    }, [token, selectedOutlet?.id])
 
     const fetchProducts = useCallback(async () => {
-        if (!token) return
+        if (!token || !selectedOutlet?.id) return
         const data = await apiFetch('/api/products?type=finished', {}, token)
         setProducts(Array.isArray(data) ? data as Product[] : [])
-    }, [token])
+    }, [token, selectedOutlet?.id])
 
     const fetchSession = useCallback(async (sessionId: number) => {
         if (!token) return
@@ -270,7 +270,7 @@ export default function TableOrdersPage() {
     }, [token])
 
     const { data: historyData, isFetching: historyLoading } = useQuery<{ sessions: HistorySession[]; total: number }>({
-        queryKey: ['table-sessions', 'closed', historyPage, committedSearch, historySort],
+        queryKey: ['table-sessions', 'closed', selectedOutlet?.id, historyPage, committedSearch, historySort],
         queryFn: async () => {
             const params = new URLSearchParams({
                 status: 'CLOSED',
@@ -287,7 +287,7 @@ export default function TableOrdersPage() {
             const list = Array.isArray(data) ? data : ((data && typeof data === 'object' && Array.isArray((data as any).sessions)) ? (data as any).sessions : [])
             return { sessions: list, total: (data as any)?.total ?? list.length }
         },
-        enabled: !!token && view === 'history',
+        enabled: !!token && !!selectedOutlet?.id && view === 'history',
     })
 
     const history = historyData?.sessions ?? []
@@ -297,8 +297,20 @@ export default function TableOrdersPage() {
         setHistoryPage(page)
         setCommittedSearch(searchVal)
         setHistorySort(sortOrder)
-        queryClient.invalidateQueries({ queryKey: ['table-sessions', 'closed'] })
+        queryClient.invalidateQueries({ queryKey: ['table-sessions', 'closed', selectedOutlet?.id] })
     }
+
+    // Reset active outlet-specific table/session UI state whenever the selected outlet changes
+    useEffect(() => {
+        setSession(null)
+        setLatestRound(null)
+        setShowOrderPanel(false)
+        setShowCheckout(false)
+        setOpenSessionModal(null)
+        setExpandedSession(null)
+        setHistoryPage(1)
+        setView('tables')
+    }, [selectedOutlet?.id])
 
     useEffect(() => { fetchTables() }, [fetchTables])
     useEffect(() => { fetchProducts() }, [fetchProducts])
@@ -424,6 +436,9 @@ export default function TableOrdersPage() {
     const handleCheckout = async () => {
         if (!session) return
         setCheckoutLoading(true)
+        const grandTotal = Math.max(0, sessionSubtotal - checkoutDiscount)
+        const parsedPaid = checkoutPaidAmount.trim() === '' ? grandTotal : Math.max(0, Number(checkoutPaidAmount))
+        const paidAmount = Number.isFinite(parsedPaid) ? parsedPaid : grandTotal
         try {
             const data = await apiFetch(`/api/table-sessions/${session.id}`, {
                 method: 'PATCH',
@@ -431,7 +446,7 @@ export default function TableOrdersPage() {
                     action: 'checkout',
                     discount: checkoutDiscount,
                     paymentMethod: checkoutPayment,
-                    paidAmount: checkoutPaidAmount !== '' ? Number(checkoutPaidAmount) : undefined,
+                    paidAmount,
                 }),
             }, token) as SessionDetail & { pointsEarned: number }
 
@@ -643,7 +658,7 @@ export default function TableOrdersPage() {
                             </button>
                             {session.status === 'OPEN' && (
                                 <button
-                                    onClick={() => { setCheckoutDiscount(0); setCheckoutPaidAmount(''); setShowCheckout(true) }}
+                                    onClick={() => { setCheckoutDiscount(0); setCheckoutPaidAmount(String(Math.max(0, sessionSubtotal))); setShowCheckout(true) }}
                                     className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium transition-colors"
                                 >
                                     <FiCheckCircle size={16} /> Checkout
@@ -867,13 +882,13 @@ export default function TableOrdersPage() {
                                                         const billNo = formatBillNumber(s.id, printCount)
                                                         const allItems = s.orders.flatMap(o => o.items)
                                                         const itemsHtml = allItems
-                                                            .map(i => `<tr><td>${i.product?.name || 'Item'} × ${i.quantity}</td><td class="right">${(i.price * i.quantity).toLocaleString()}</td></tr>`)
+                                                            .map(i => `<tr><td>${escapeHtml(i.name || i.product?.name || 'Item')} × ${i.quantity}</td><td class="right">${(i.price * i.quantity).toLocaleString()}</td></tr>`)
                                                             .join('')
                                                         const html = `
-                                                            <div class="center bold large">BILL ${billNo}</div>
-                                                            <div class="center small">${s.table.name}</div>
-                                                            <div class="center small muted">${fmtDate(s.openedAt)}${s.closedAt ? ` → ${fmtTime(s.closedAt)}` : ''}</div>
-                                                            ${s.customerName ? `<div class="center small">${s.customerName}</div>` : ''}
+                                                            <div class="center bold large">BILL ${escapeHtml(billNo)}</div>
+                                                            <div class="center small">${escapeHtml(s.table.name)}</div>
+                                                            <div class="center small muted">${escapeHtml(fmtDate(s.openedAt))}${s.closedAt ? ` → ${escapeHtml(fmtTime(s.closedAt))}` : ''}</div>
+                                                            ${s.customerName ? `<div class="center small">${escapeHtml(s.customerName)}</div>` : ''}
                                                             <div class="divider"></div>
                                                             <table>
                                                               <thead><tr><th>Item</th><th class="right">Amt</th></tr></thead>
@@ -882,7 +897,7 @@ export default function TableOrdersPage() {
                                                             <div class="divider"></div>
                                                             ${s.discount > 0 ? `<div class="row"><span>Discount</span><span>-NPR ${fmt(s.discount)}</span></div>` : ''}
                                                             <div class="row-bold large"><span>TOTAL</span><span>NPR ${fmt(s.grandTotal)}</span></div>
-                                                            <div class="row small"><span>Payment</span><span style="text-transform:capitalize">${s.paymentMethod || 'cash'}</span></div>
+                                                            <div class="row small"><span>Payment</span><span style="text-transform:capitalize">${escapeHtml(s.paymentMethod || 'cash')}</span></div>
                                                             <div class="divider"></div>
                                                             <div class="center small muted">Thank you!</div>
                                                         `
@@ -1304,21 +1319,29 @@ export default function TableOrdersPage() {
                                 placeholder={`Full: ${sessionSubtotal - checkoutDiscount}`}
                             />
                             {/* Credit preview */}
-                            {Number(checkoutPaidAmount) < sessionSubtotal - checkoutDiscount && Number(checkoutPaidAmount) >= 0 && (
-                                <div className="mt-2 flex items-center justify-between text-sm px-1">
-                  <span className="text-red-600 flex items-center gap-1">
-                    <FiCreditCard size={13} /> On credit
-                  </span>
-                                    <span className="font-semibold text-red-700">
-                    NPR {fmt((sessionSubtotal - checkoutDiscount) - Number(checkoutPaidAmount))}
-                  </span>
-                                </div>
-                            )}
-                            {session.customerId === null && Number(checkoutPaidAmount) < sessionSubtotal - checkoutDiscount && (
-                                <p className="text-xs text-amber-600 mt-1 flex items-center gap-1">
-                                    <FiAlertCircle size={11} /> A linked customer is required to use credit
-                                </p>
-                            )}
+                            {(() => {
+                                const grandTotal = Math.max(0, sessionSubtotal - checkoutDiscount)
+                                const effectivePaid = checkoutPaidAmount.trim() === '' ? grandTotal : Number(checkoutPaidAmount)
+                                const isCredit = Number.isFinite(effectivePaid) && effectivePaid >= 0 && effectivePaid < grandTotal
+                                if (!isCredit) return null
+                                return (
+                                    <>
+                                        <div className="mt-2 flex items-center justify-between text-sm px-1">
+                                            <span className="text-red-600 flex items-center gap-1">
+                                                <FiCreditCard size={13} /> On credit
+                                            </span>
+                                            <span className="font-semibold text-red-700">
+                                                NPR {fmt(grandTotal - effectivePaid)}
+                                            </span>
+                                        </div>
+                                        {session.customerId === null && (
+                                            <p className="text-xs text-amber-600 mt-1 flex items-center gap-1">
+                                                <FiAlertCircle size={11} /> A linked customer is required to use credit
+                                            </p>
+                                        )}
+                                    </>
+                                )
+                            })()}
                         </div>
 
                         {/* Payment method */}
@@ -1345,7 +1368,7 @@ export default function TableOrdersPage() {
                             <FiAlertCircle className="text-amber-500 shrink-0 mt-0.5" size={15} />
                             <p className="text-xs text-amber-700">
                                 Settling will deduct inventory for all items and free the table.
-                                {Number(checkoutPaidAmount) < sessionSubtotal - checkoutDiscount && (
+                                {checkoutPaidAmount.trim() !== '' && Number(checkoutPaidAmount) < Math.max(0, sessionSubtotal - checkoutDiscount) && (
                                     <strong className="block mt-0.5 text-red-700">
                                         Remaining balance will be recorded as customer credit.
                                     </strong>
@@ -1361,7 +1384,7 @@ export default function TableOrdersPage() {
                             >
                                 {checkoutLoading
                                     ? 'Processing...'
-                                    : `Settle • NPR ${fmt(Number(checkoutPaidAmount) || sessionSubtotal - checkoutDiscount)}`}
+                                    : `Settle • NPR ${fmt(checkoutPaidAmount.trim() === '' ? Math.max(0, sessionSubtotal - checkoutDiscount) : Number(checkoutPaidAmount))}`}
                             </button>
                             <button onClick={() => setShowCheckout(false)} className="btn-secondary px-4">
                                 Cancel

@@ -2,6 +2,8 @@ import { NextApiRequest, NextApiResponse } from 'next'
 import { withAuth, JWTPayload, getOutletIdFromRequest } from '@/lib/auth'
 import { can } from '@/lib/permissions'
 import { ordersService } from '@/lib/services/orders.service'
+import { createOrderSchema } from '@/lib/schemas/orders.schema'
+import { handleMutationError } from '@/lib/apiError'
 
 async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPayload) {
   const outletId = await getOutletIdFromRequest(req, user)
@@ -29,7 +31,27 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
       return res.status(403).json({ error: 'Forbidden: Insufficient permissions to create orders' })
     }
 
-    const { customerName, customerPhone, customerId, deliveryDate, note, items, advancePaid } = req.body
+    const parsed = createOrderSchema.safeParse(req.body ?? {})
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid order payload' })
+    }
+
+    const {
+      customerName,
+      customerPhone,
+      customerId,
+      customerCreditLimit,
+      deliveryDate,
+      note,
+      items,
+      advancePaid,
+    } = parsed.data
+
+    if (customerCreditLimit !== undefined && !can(user.permissions, user.role, 'customers', 'edit')) {
+      return res.status(403).json({
+        error: 'Forbidden: Insufficient permissions to set customer credit limit',
+      })
+    }
 
     try {
       const order = await ordersService.createOrder({
@@ -37,15 +59,21 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
         userId: user.userId,
         customerName,
         customerPhone,
-        customerId: customerId ? Number(customerId) : undefined,
+        customerId: customerId ?? undefined,
+        customerCreditLimit,
         deliveryDate,
         note,
-        items,
+        items: items.map((item) => ({
+          name: item.name,
+          productId: item.productId ?? undefined,
+          quantity: item.quantity,
+          price: item.price,
+        })),
         advancePaid,
       })
       return res.status(201).json(order)
     } catch (err: unknown) {
-      return res.status(400).json({ error: err instanceof Error ? err.message : 'Order creation failed' })
+      return handleMutationError(res, err, '/api/orders', 'Order creation failed')
     }
   }
 

@@ -4,6 +4,8 @@ import { withAuth, JWTPayload } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { can } from '@/lib/permissions'
 import { ordersService } from '@/lib/services/orders.service'
+import { updateOrderSchema } from '@/lib/schemas/orders.schema'
+import { handleMutationError } from '@/lib/apiError'
 
 async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPayload) {
     const id = Number(req.query.id)
@@ -30,21 +32,35 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
         return res.status(200).json(order)
     }
 
-    // ── PUT: update status and/or record a payment ───────────────────────────────
+    // ── PUT: update status, advancePaid, and/or items ───────────────────────────
     if (req.method === 'PUT') {
         if (!can(user.permissions, user.role, 'orders', 'edit')) {
             return res.status(403).json({ error: 'Forbidden: Insufficient permissions to edit orders' })
         }
-        const { status, advancePaid } = req.body
+
+        const parsed = updateOrderSchema.safeParse(req.body ?? {})
+        if (!parsed.success) {
+            return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid order update payload' })
+        }
+
+        const { status, advancePaid, deliveryDate, note, items } = parsed.data
 
         try {
             const updated = await ordersService.updateOrder(id, {
                 status,
-                advancePaid: advancePaid !== undefined ? Number(advancePaid) : undefined,
+                advancePaid,
+                deliveryDate,
+                note,
+                items: items?.map((item) => ({
+                    name: item.name,
+                    productId: item.productId ?? undefined,
+                    quantity: item.quantity,
+                    price: item.price,
+                })),
             })
             return res.status(200).json(updated)
         } catch (err: unknown) {
-            return res.status(400).json({ error: err instanceof Error ? err.message : 'Order update failed' })
+            return handleMutationError(res, err, '/api/orders/[id]', 'Order update failed')
         }
     }
 
@@ -53,8 +69,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
         if (!can(user.permissions, user.role, 'orders', 'delete')) {
             return res.status(403).json({ error: 'Forbidden: Insufficient permissions to cancel orders' })
         }
-        await ordersService.cancelOrder(id)
-        return res.status(200).json({ success: true })
+        try {
+            await ordersService.cancelOrder(id)
+            return res.status(200).json({ success: true })
+        } catch (err: unknown) {
+            return handleMutationError(res, err, '/api/orders/[id]', 'Order cancellation failed')
+        }
     }
 
     return res.status(405).json({ error: 'Method not allowed' })

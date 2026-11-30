@@ -158,9 +158,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
             include: { items: true },
             orderBy: { createdAt: 'desc' },
         })
-        const totalAmount = orders.reduce((s, o) => s + o.totalAmount, 0)
-        const totalPaid = orders.reduce((s, o) => s + o.advancePaid, 0)
-        const totalDue = orders.reduce((s, o) => s + o.balanceDue, 0)
+        const activeOrders = orders.filter((o) => o.status !== 'CANCELLED')
+        const totalAmount = activeOrders.reduce((s, o) => s + o.totalAmount, 0)
+        const totalPaid = activeOrders.reduce((s, o) => s + o.advancePaid, 0)
+        const totalDue = activeOrders.reduce((s, o) => s + o.balanceDue, 0)
         return res.status(200).json({ orders, totalAmount, totalPaid, totalDue })
     }
 

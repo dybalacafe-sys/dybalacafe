@@ -58,8 +58,9 @@ model Outlet {
   sales         Sale[]
   orders        Order[]
   tables        Table[]
-  purchases     Purchase[]
-  stockLogs     StockLog[]
+  purchases        Purchase[]
+  supplierPayments SupplierPayment[]
+  stockLogs        StockLog[]
   expenses      Expense[]
   transfersOut  StockTransfer[] @relation("TransferFrom")
   transfersIn   StockTransfer[] @relation("TransferTo")
@@ -87,6 +88,7 @@ model OutletProduct {
   minStock  Float   @default(5)
   price     Float?  // null = use Product.price
   active    Boolean @default(true)
+  suppliers OutletProductSupplier[]
 
   @@unique([outletId, productId])
 }
@@ -136,8 +138,25 @@ model User {
   orders         Order[]
   outlets        UserOutlet[]
   openedSessions TableSession[]  @relation("SessionOpenedBy")
-  closedSessions TableSession[]  @relation("SessionClosedBy")
-  creditPayments CreditPayment[] @relation("CreditPayments")
+  closedSessions   TableSession[]    @relation("SessionClosedBy")
+  creditPayments   CreditPayment[]   @relation("CreditPayments")
+  supplierPayments SupplierPayment[] @relation("SupplierPaymentsRecorded")
+
+  createdSuppliers        Supplier[]        @relation("SupplierCreatedBy")
+  updatedSuppliers        Supplier[]        @relation("SupplierUpdatedBy")
+  createdPurchases        Purchase[]        @relation("PurchaseCreatedBy")
+  updatedPurchases        Purchase[]        @relation("PurchaseUpdatedBy")
+  deletedPurchases        Purchase[]        @relation("PurchaseDeletedBy")
+  updatedSupplierPayments SupplierPayment[] @relation("SupplierPaymentUpdatedBy")
+  deletedSupplierPayments SupplierPayment[] @relation("SupplierPaymentDeletedBy")
+  createdExpenses         Expense[]         @relation("ExpenseCreatedBy")
+  updatedExpenses         Expense[]         @relation("ExpenseUpdatedBy")
+  createdProducts         Product[]         @relation("ProductCreatedBy")
+  updatedProducts         Product[]         @relation("ProductUpdatedBy")
+  createdCustomers        Customer[]        @relation("CustomerCreatedBy")
+  updatedCustomers        Customer[]        @relation("CustomerUpdatedBy")
+  updatedOrders           Order[]           @relation("OrderUpdatedBy")
+  updatedSales            Sale[]            @relation("SaleUpdatedBy")
 }
 
 // ---------- Catalog (shared) ----------
@@ -159,9 +178,13 @@ model Product {
   price      Float     @default(0)   // default selling price
   costPrice  Float     @default(0)
   unit       String    @default("piece")
-  active     Boolean   @default(true)
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
+  active      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  createdById Int?
+  createdBy   User?     @relation("ProductCreatedBy", fields: [createdById], references: [id])
+  updatedAt   DateTime  @updatedAt
+  updatedById Int?
+  updatedBy   User?     @relation("ProductUpdatedBy", fields: [updatedById], references: [id])
 
   outletProducts  OutletProduct[]
   saleItems       SaleItem[]
@@ -171,6 +194,7 @@ model Product {
   ingredients     RecipeItem[] @relation("RecipeIngredient")
   tableOrderItems TableOrderItem[]
   transferItems   StockTransferItem[]
+  purchaseItems   PurchaseItem[]
 }
 
 model RecipeItem {
@@ -200,7 +224,10 @@ model Sale {
   pointsEarned  Float     @default(0)
   printCount    Int       @default(0)
   note          String?
-  createdAt     DateTime  @default(now())
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+  updatedById   Int?
+  updatedBy     User?      @relation("SaleUpdatedBy", fields: [updatedById], references: [id])
   items         SaleItem[]
 
   @@index([outletId, createdAt])
@@ -237,6 +264,8 @@ model Order {
   note          String?
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
+  updatedById   Int?
+  updatedBy     User?         @relation("OrderUpdatedBy", fields: [updatedById], references: [id])
   items         OrderItem[]
 
   @@index([outletId, status])
@@ -266,6 +295,11 @@ model Customer {
   creditLimit Float    @default(0)
   creditUsed  Float    @default(0)
   createdAt   DateTime @default(now())
+  createdById Int?
+  createdBy   User?    @relation("CustomerCreatedBy", fields: [createdById], references: [id])
+  updatedAt   DateTime @updatedAt
+  updatedById Int?
+  updatedBy   User?    @relation("CustomerUpdatedBy", fields: [updatedById], references: [id])
   orders        Order[]
   sales         Sale[]
   tableSessions TableSession[]
@@ -273,38 +307,95 @@ model Customer {
 
 // ---------- Vendor / purchasing ----------
 model Supplier {
-  id        Int        @id @default(autoincrement())
-  name      String
-  phone     String?
-  email     String?
-  address   String?
-  createdAt DateTime   @default(now())
-  purchases Purchase[]
+  id             Int                     @id @default(autoincrement())
+  name           String
+  phone          String?
+  email          String?
+  address        String?
+  createdAt      DateTime                @default(now())
+  createdById    Int?
+  createdBy      User?                   @relation("SupplierCreatedBy", fields: [createdById], references: [id])
+  updatedAt      DateTime                @updatedAt
+  updatedById    Int?
+  updatedBy      User?                   @relation("SupplierUpdatedBy", fields: [updatedById], references: [id])
+  purchases      Purchase[]
+  payments       SupplierPayment[]
+  outletProducts OutletProductSupplier[]
 }
 
 model Purchase {
-  id         Int       @id @default(autoincrement())
-  outletId   Int
-  outlet     Outlet    @relation(fields: [outletId], references: [id])
-  supplierId Int?
-  supplier   Supplier? @relation(fields: [supplierId], references: [id])
-  total      Float
-  paid       Float     @default(0)
-  due        Float     @default(0)
-  note       String?
-  createdAt  DateTime  @default(now())
-  items      PurchaseItem[]
+  id           Int            @id @default(autoincrement())
+  outletId     Int
+  outlet       Outlet         @relation(fields: [outletId], references: [id])
+  supplierId   Int?
+  supplier     Supplier?      @relation(fields: [supplierId], references: [id])
+  total        Float
+  advancePaid  Float          @default(0)
+  paid         Float          @default(0)
+  due          Float          @default(0)
+  note         String?
+  createdAt    DateTime       @default(now())
+  createdById  Int?
+  createdBy    User?          @relation("PurchaseCreatedBy", fields: [createdById], references: [id])
+  updatedAt    DateTime       @updatedAt
+  updatedById  Int?
+  updatedBy    User?          @relation("PurchaseUpdatedBy", fields: [updatedById], references: [id])
+  deletedAt    DateTime?
+  deletedById  Int?
+  deletedBy    User?          @relation("PurchaseDeletedBy", fields: [deletedById], references: [id])
+  deleteRemark String?
+  items        PurchaseItem[]
+
+  @@index([deletedAt])
 }
 
 model PurchaseItem {
   id         Int      @id @default(autoincrement())
   purchaseId Int
-  purchase   Purchase @relation(fields: [purchaseId], references: [id])
-  productId  Int
+  purchase   Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  productId  Int?
+  product    Product? @relation(fields: [productId], references: [id])
   name       String
   quantity   Float
   price      Float
   subtotal   Float
+}
+
+model SupplierPayment {
+  id           Int      @id @default(autoincrement())
+  supplierId   Int
+  supplier     Supplier @relation(fields: [supplierId], references: [id])
+  outletId     Int
+  outlet       Outlet   @relation(fields: [outletId], references: [id])
+  amount       Float
+  method       String   @default("cash")
+  note         String?
+  recordedById Int
+  recordedBy   User      @relation("SupplierPaymentsRecorded", fields: [recordedById], references: [id])
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  updatedById  Int?
+  updatedBy    User?     @relation("SupplierPaymentUpdatedBy", fields: [updatedById], references: [id])
+  deletedAt    DateTime?
+  deletedById  Int?
+  deletedBy    User?     @relation("SupplierPaymentDeletedBy", fields: [deletedById], references: [id])
+  deleteRemark String?
+
+  @@index([supplierId, createdAt])
+}
+
+model OutletProductSupplier {
+  id              Int           @id @default(autoincrement())
+  outletProductId Int
+  outletProduct   OutletProduct @relation(fields: [outletProductId], references: [id], onDelete: Cascade)
+  supplierId      Int
+  supplier        Supplier      @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  costPrice       Float?
+  supplierSku     String?
+  isPreferred     Boolean       @default(false)
+  createdAt       DateTime      @default(now())
+
+  @@unique([outletProductId, supplierId])
 }
 
 model StockLog {
@@ -330,6 +421,11 @@ model Expense {
   description String?
   date        DateTime @default(now())
   createdAt   DateTime @default(now())
+  createdById Int?
+  createdBy   User?    @relation("ExpenseCreatedBy", fields: [createdById], references: [id])
+  updatedAt   DateTime @updatedAt
+  updatedById Int?
+  updatedBy   User?    @relation("ExpenseUpdatedBy", fields: [updatedById], references: [id])
 }
 
 // ---------- Tables ----------

@@ -3,6 +3,8 @@ import { NextApiRequest, NextApiResponse } from 'next'
 import { withAuth, JWTPayload, getOutletIdFromRequest } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { can } from '@/lib/permissions'
+import { handleMutationError } from '@/lib/apiError'
+import { lockTableForUpdate } from '@/lib/dbLocks'
 
 async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPayload) {
     let currentOutletId: number
@@ -92,9 +94,16 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
             }
         }
 
+        const trimmedPhone = customerPhone ? String(customerPhone).trim() : null
+
         try {
             const session = await prisma.$transaction(async (tx) => {
-                // Check no open session already exists for this table inside transaction
+                // Lock the Table row to serialize concurrent session opens on the same table
+                const lockedTable = await lockTableForUpdate(tx, numTableId)
+                if (!lockedTable) {
+                    throw new Error('Table not found')
+                }
+
                 const existing = await tx.tableSession.findFirst({
                     where: { tableId: numTableId, status: 'OPEN' },
                 })
@@ -104,13 +113,20 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
 
                 // Optional customer lookup/create
                 let customerId: number | null = null
-                if (customerPhone) {
-                    const found = await tx.customer.findFirst({ where: { phone: customerPhone } })
+                if (trimmedPhone) {
+                    const found = await tx.customer.findFirst({ where: { phone: trimmedPhone } })
                     if (found) {
                         customerId = found.id
                     } else if (customerName) {
                         const created = await tx.customer.create({
-                            data: { name: customerName, phone: customerPhone, type: 'regular', points: 0 },
+                            data: {
+                                name: String(customerName).trim(),
+                                phone: trimmedPhone,
+                                type: 'regular',
+                                points: 0,
+                                creditLimit: 0,
+                                creditUsed: 0,
+                            },
                         })
                         customerId = created.id
                     }
@@ -131,15 +147,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
                         customer: { select: { name: true, phone: true } },
                     },
                 })
-            })
+            }, { timeout: 15000 })
 
             return res.status(201).json(session)
         } catch (err: unknown) {
-            const msg = err instanceof Error ? err.message : 'Failed to open table session'
-            if (msg.includes('already has an open session')) {
-                return res.status(409).json({ error: msg })
-            }
-            return res.status(400).json({ error: msg })
+            return handleMutationError(res, err, '/api/table-sessions', 'Failed to open table session', ['already has an open session'])
         }
     }
 

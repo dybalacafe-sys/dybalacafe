@@ -2,6 +2,8 @@
 import { useEffect, useState, useCallback, useMemo } from 'react'
 import Layout from '@/components/Layout'
 import { useAuth, apiFetch } from '@/lib/AuthContext'
+import { CardGridSkeleton } from '@/components/Skeleton'
+import Pagination from '@/components/Pagination'
 import toast from 'react-hot-toast'
 import {
     FiPlus, FiEdit2, FiSlash, FiSearch, FiMapPin,
@@ -185,6 +187,8 @@ function assignableRoles(requesterRole: string): string[] {
 export default function UsersPage() {
     const { token, user: currentUser, can } = useAuth()
     const [users, setUsers]             = useState<User[]>([])
+    const [loadingUsers, setLoadingUsers] = useState(true)
+    const [userPage, setUserPage]         = useState(1)
     const [outlets, setOutlets]         = useState<OutletItem[]>([])
     const [search, setSearch]           = useState('')
     const [filterOutlet, setFilterOutlet] = useState<string>('ALL')
@@ -208,23 +212,27 @@ export default function UsersPage() {
     const fetchOutlets = useCallback(async () => {
         if (!token) return
         try {
-            const data = await apiFetch('/api/outlets?all=true', {}, token)
+            const endpoint = isSuperAdmin ? '/api/outlets?all=true' : '/api/outlets'
+            const data = await apiFetch(endpoint, {}, token)
             if (Array.isArray(data)) {
                 setOutlets(data)
             }
         } catch (e) {
             console.error('Failed to load outlets', e)
         }
-    }, [token])
+    }, [token, isSuperAdmin])
 
     const fetchUsers = useCallback(async () => {
         if (!token) return
+        setLoadingUsers(true)
         try {
             const data = await apiFetch('/api/users', {}, token)
             const list = (data as User[]).map(u => ({ ...u, permissions: parsePermissions(u.permissions) }))
             setUsers(list)
         } catch (e) {
             console.error('Failed to load users', e)
+        } finally {
+            setLoadingUsers(false)
         }
     }, [token])
 
@@ -314,14 +322,21 @@ export default function UsersPage() {
         setSaving(true)
         try {
             if (editing) {
-                const body: Record<string, unknown> = {
-                    name: form.name.trim(),
-                    email: form.email.trim(),
-                    role: form.role,
-                    active: form.active,
-                    permissions,
-                    outletIds: selectedOutletIds,
-                }
+                const isSelf = editing.id === currentUser?.userId
+                const body: Record<string, unknown> = isSelf
+                    ? {
+                        name: form.name.trim(),
+                        email: form.email.trim(),
+                        ...(isSuperAdmin ? { outletIds: selectedOutletIds } : {}),
+                    }
+                    : {
+                        name: form.name.trim(),
+                        email: form.email.trim(),
+                        role: form.role,
+                        active: form.active,
+                        permissions,
+                        outletIds: selectedOutletIds,
+                    }
                 if (form.password) body.password = form.password
                 await apiFetch(`/api/users/${editing.id}`, { method: 'PUT', body: JSON.stringify(body) }, token)
                 toast.success('User updated successfully')
@@ -391,6 +406,7 @@ export default function UsersPage() {
     }, 0)
     const totalCount = MODULES.length * 3
     const isFormSuper = form.role === 'SUPER_ADMIN'
+    const isEditingSelf = Boolean(editing && editing.id === currentUser?.userId)
 
     // Filter users list
     const filteredUsers = useMemo(() => {
@@ -462,12 +478,16 @@ export default function UsersPage() {
 
                 {/* Users Grid */}
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                    {filteredUsers.length === 0 ? (
+                    {loadingUsers ? (
+                        <div className="col-span-full">
+                            <CardGridSkeleton count={6} />
+                        </div>
+                    ) : filteredUsers.length === 0 ? (
                         <div className="col-span-full card p-12 text-center text-gray-500">
                             No users found matching your search.
                         </div>
                     ) : (
-                        filteredUsers.map(u => {
+                        filteredUsers.slice((userPage - 1) * 12, userPage * 12).map(u => {
                             const granted = MODULES.reduce((sum, m) => {
                                 const p = parsePermissions(u.permissions)[m.key]
                                 return sum + (p.view ? 1 : 0) + (p.edit ? 1 : 0) + (p.delete ? 1 : 0)
@@ -598,6 +618,9 @@ export default function UsersPage() {
                         })
                     )}
                 </div>
+                {!loadingUsers && (
+                    <Pagination page={userPage} pageSize={12} total={filteredUsers.length} onPageChange={setUserPage} />
+                )}
             </div>
 
             {/* ── Modal ── */}
@@ -627,7 +650,7 @@ export default function UsersPage() {
                         {/* Basic Info Fields */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div>
-                                <label className="label">Full Name *</label>
+                                <label className="label">Full Name <span className="text-red-500">*</span></label>
                                 <input
                                     className="input"
                                     value={form.name}
@@ -636,7 +659,7 @@ export default function UsersPage() {
                                 />
                             </div>
                             <div>
-                                <label className="label">Email Address *</label>
+                                <label className="label">Email Address <span className="text-red-500">*</span></label>
                                 <input
                                     type="email"
                                     className="input"
@@ -660,7 +683,8 @@ export default function UsersPage() {
                             <div>
                                 <label className="label">Primary System Role</label>
                                 <select
-                                    className="input"
+                                    className="input disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-not-allowed"
+                                    disabled={isEditingSelf}
                                     value={form.role}
                                     onChange={e => {
                                         const newRole = e.target.value
@@ -698,7 +722,14 @@ export default function UsersPage() {
                             )}
                         </div>
 
+                        {isEditingSelf && (
+                            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800">
+                                You are editing your own account. Role and permission changes are locked for security{!isSuperAdmin ? ', and outlet assignments can only be updated by a Super Admin' : ''}.
+                            </div>
+                        )}
+
                         {/* ── SECTION: Assigned Outlets ── */}
+                        {(!isEditingSelf || isSuperAdmin) && (
                         <div className="border border-blue-100 bg-blue-50/20 rounded-xl p-4 space-y-3">
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                                 <div>
@@ -769,7 +800,11 @@ export default function UsersPage() {
                             )}
                         </div>
 
+                        )}
+
                         {/* ── SECTION: Role / Permission Plan Presets ── */}
+                        {!isEditingSelf && (
+                        <>
                         <div className="border border-gray-200 rounded-xl p-4 space-y-3 bg-gray-50/50">
                             <div>
                                 <h3 className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
@@ -922,6 +957,9 @@ export default function UsersPage() {
                                     </table>
                                 </div>
                             </div>
+                        )}
+
+                        </>
                         )}
 
                         {/* Save & Cancel Buttons */}

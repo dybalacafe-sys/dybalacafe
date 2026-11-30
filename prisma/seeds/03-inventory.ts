@@ -1,10 +1,5 @@
-/**
- * Seed Menu, Raw Materials, Recipes & Stock
- * -------------------------------------------------------------
- * Sets up categories, ingredients, finished products with recipes,
- * and provisions baseline outlet stock levels.
- */
 import { PrismaClient } from '@prisma/client'
+import { SeedProgress } from './progress'
 
 const prisma = new PrismaClient()
 
@@ -137,25 +132,27 @@ export const FINISHED = [
   },
 ]
 
-export async function seedInventory(client: PrismaClient = prisma) {
-  console.log('📦 Seeding Menu, Categories, Raw Materials & Recipes...')
+export async function seedInventory(client: PrismaClient = prisma, progress?: SeedProgress) {
+  if (!progress) console.log('📦 Seeding Menu, Categories, Raw Materials & Recipes...')
 
   const outlets = await client.outlet.findMany({ where: { active: true } })
   const cafe = outlets.find((o) => o.code === 'CAF')
 
-  // 1. Categories
   for (const c of CATEGORIES) {
     await client.category.upsert({
       where: { name: c.name },
       update: { type: c.type },
       create: c,
     })
+    progress?.tick(`Category: ${c.name}`)
   }
+
   const categories = await client.category.findMany()
   const catId = (name: string) => categories.find((c) => c.name === name)?.id
 
-  // 2. Raw Materials
   const rawCost: Record<string, number> = {}
+  const productBySku: Record<string, number> = {}
+
   for (const rm of RAW_MATERIALS) {
     rawCost[rm.sku] = rm.costPrice
     const product = await client.product.upsert({
@@ -180,22 +177,25 @@ export async function seedInventory(client: PrismaClient = prisma) {
         active: true,
       },
     })
+    productBySku[rm.sku] = product.id
 
-    for (const outlet of outlets) {
-      await client.outletProduct.upsert({
-        where: { outletId_productId: { outletId: outlet.id, productId: product.id } },
-        update: { minStock: rm.minStock },
-        create: {
-          outletId: outlet.id,
-          productId: product.id,
-          stock: rm.defaultStock,
-          minStock: rm.minStock,
-        },
-      })
-    }
+    await Promise.all(
+      outlets.map((outlet) =>
+        client.outletProduct.upsert({
+          where: { outletId_productId: { outletId: outlet.id, productId: product.id } },
+          update: { minStock: rm.minStock },
+          create: {
+            outletId: outlet.id,
+            productId: product.id,
+            stock: rm.defaultStock,
+            minStock: rm.minStock,
+          },
+        })
+      )
+    )
+    progress?.tick(`Raw Material: ${rm.name}`)
   }
 
-  // 3. Finished Goods + Recipes
   const seededProducts: any[] = []
   for (const fg of FINISHED) {
     const costPrice = Number(
@@ -227,41 +227,44 @@ export async function seedInventory(client: PrismaClient = prisma) {
     seededProducts.push(product)
 
     await client.recipeItem.deleteMany({ where: { productId: product.id } })
-    for (const line of fg.recipe) {
-      const ingredient = await client.product.findUnique({ where: { sku: line.sku } })
-      if (ingredient) {
-        await client.recipeItem.create({
-          data: {
+    const recipeRows = fg.recipe
+      .filter((line) => productBySku[line.sku])
+      .map((line) => ({
+        productId: product.id,
+        ingredientId: productBySku[line.sku],
+        quantity: line.qty,
+        unit: line.unit,
+      }))
+
+    if (recipeRows.length > 0) {
+      await client.recipeItem.createMany({ data: recipeRows })
+    }
+
+    await Promise.all(
+      outlets.map((outlet) => {
+        const outletStock = cafe && outlet.id === cafe.id ? Math.floor(fg.defaultStock * 0.8) : fg.defaultStock
+        return client.outletProduct.upsert({
+          where: { outletId_productId: { outletId: outlet.id, productId: product.id } },
+          update: { price: fg.price },
+          create: {
+            outletId: outlet.id,
             productId: product.id,
-            ingredientId: ingredient.id,
-            quantity: line.qty,
-            unit: line.unit,
+            stock: outletStock,
+            minStock: 5,
+            price: fg.price,
           },
         })
-      }
-    }
-
-    for (const outlet of outlets) {
-      const outletStock = cafe && outlet.id === cafe.id ? Math.floor(fg.defaultStock * 0.8) : fg.defaultStock
-      await client.outletProduct.upsert({
-        where: { outletId_productId: { outletId: outlet.id, productId: product.id } },
-        update: { price: fg.price },
-        create: {
-          outletId: outlet.id,
-          productId: product.id,
-          stock: outletStock,
-          minStock: 5,
-          price: fg.price,
-        },
       })
-    }
+    )
+    progress?.tick(`Menu Item: ${fg.name}`)
   }
 
-  console.log(`   ✔ ${RAW_MATERIALS.length} Raw Materials and ${FINISHED.length} Finished Items seeded with stock & recipes.`)
+  if (!progress) {
+    console.log(`   ✔ ${RAW_MATERIALS.length} Raw Materials and ${FINISHED.length} Finished Items seeded.`)
+  }
   return { seededProducts }
 }
 
-// Standalone execution support
 if (require.main === module || process.argv[1]?.endsWith('03-inventory.ts')) {
   seedInventory()
     .catch((e) => {

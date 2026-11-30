@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dybala BMS — Full Procurement & Ledger UML</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+      overflow: hidden;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Top toolbar */
+    .toolbar {
+      height: 48px;
+      background: #ffffff;
+      border-bottom: 1px solid #cbd5e1;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-shrink: 0;
+      z-index: 30;
+    }
+
+    .toolbar-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .toolbar h1 {
+      font-size: 14px;
+      font-weight: 700;
+      color: #0f172a;
+    }
+
+    .legend {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font-size: 12px;
+      color: #475569;
+    }
+
+    .legend span {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+      display: inline-block;
+    }
+
+    .toolbar-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .btn {
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      color: #1e293b;
+      padding: 4px 10px;
+      border-radius: 5px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .btn:hover { background: #f1f5f9; }
+
+    .zoom-readout {
+      font-size: 12px;
+      font-family: ui-monospace, monospace;
+      color: #475569;
+      min-width: 44px;
+      text-align: center;
+    }
+
+    /* Scrollable dot-grid canvas */
+    .viewport {
+      flex: 1;
+      overflow: auto;
+      position: relative;
+      background-color: #f8fafc;
+      background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+
+    .canvas {
+      position: relative;
+      width: 2500px;
+      height: 1500px;
+      transform-origin: 0 0;
+    }
+
+    /* SVG connector layer */
+    svg.wires {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    .wire-path {
+      fill: none;
+      stroke: #94a3b8;
+      stroke-width: 1.6;
+      transition: stroke 0.15s, stroke-width 0.15s, opacity 0.15s;
+    }
+
+    .wire-path.active {
+      stroke: #2563eb;
+      stroke-width: 2.4;
+    }
+
+    .wire-path.dimmed {
+      opacity: 0.2;
+    }
+
+    .wire-label {
+      font-family: ui-monospace, monospace;
+      font-size: 10px;
+      font-weight: 700;
+      fill: #475569;
+    }
+
+    .wire-label-bg {
+      fill: #f8fafc;
+    }
+
+    /* UML Class Box */
+    .uml-box {
+      position: absolute;
+      width: 280px;
+      background: #ffffff;
+      border: 1.5px solid #334155;
+      border-radius: 4px;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+      z-index: 2;
+      font-size: 11.5px;
+      transition: border-color 0.15s, box-shadow 0.15s, opacity 0.15s;
+    }
+
+    .uml-box.dimmed {
+      opacity: 0.3;
+    }
+
+    .uml-box.highlight {
+      border-color: #2563eb;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+      z-index: 5;
+    }
+
+    .uml-title {
+      padding: 6px 10px;
+      font-weight: 700;
+      font-size: 12.5px;
+      text-align: center;
+      border-bottom: 1.5px solid #334155;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: #e2e8f0;
+      color: #0f172a;
+    }
+
+    .uml-title.c-auth     { background: #dbeafe; }
+    .uml-title.c-catalog  { background: #d1fae5; }
+    .uml-title.c-sales    { background: #ede9fe; }
+    .uml-title.c-orders   { background: #fef3c7; }
+    .uml-title.c-tables   { background: #ffe4e6; }
+    .uml-title.c-credit   { background: #ffedd5; }
+    .uml-title.c-purchase { background: #ccfbf1; }
+
+    .uml-compartment {
+      padding: 6px 9px;
+      border-bottom: 1px solid #cbd5e1;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      line-height: 1.45;
+    }
+
+    .uml-compartment:last-child {
+      border-bottom: none;
+    }
+
+    .attr-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 6px;
+      color: #334155;
+    }
+
+    .attr-type {
+      color: #64748b;
+      font-size: 10px;
+    }
+
+    .fn-row {
+      display: flex;
+      align-items: baseline;
+      gap: 5px;
+      padding: 1px 0;
+    }
+
+    .fn-tag {
+      font-size: 9px;
+      font-weight: 700;
+      padding: 0 4px;
+      border-radius: 2px;
+      text-transform: uppercase;
+      flex-shrink: 0;
+    }
+
+    .fn-tag.minor {
+      background: #e0f2fe;
+      color: #0369a1;
+      border: 1px solid #bae6fd;
+    }
+
+    .fn-tag.major {
+      background: #fef3c7;
+      color: #b45309;
+      border: 1px solid #fde68a;
+    }
+
+    .fn-name {
+      color: #0f172a;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="toolbar-left">
+      <h1>Dybala BMS — Procurement, Inventory & Ledger Topology</h1>
+      <div class="legend">
+        <span><i class="swatch" style="background:#bae6fd;border:1px solid #0369a1"></i> minor (helper / read)</span>
+        <span><i class="swatch" style="background:#fde68a;border:1px solid #b45309"></i> MAJOR (transaction / API mutation)</span>
+        <span>Hover any table to trace its links</span>
+      </div>
+    </div>
+    <div class="toolbar-right">
+      <button class="btn" id="zoomOut">−</button>
+      <span class="zoom-readout" id="zoomVal">100%</span>
+      <button class="btn" id="zoomIn">+</button>
+      <button class="btn" id="zoomFit">Fit</button>
+      <button class="btn" id="zoomReset">100%</button>
+    </div>
+  </div>
+
+  <div class="viewport" id="viewport">
+    <div class="canvas" id="canvas">
+      <svg class="wires" id="wires"></svg>
+
+      <!-- ================= AUTH & OUTLETS (LEFT) ================= -->
+      <div class="uml-box" id="tbl-User" style="left:40px; top:40px;">
+        <div class="uml-title c-auth">User</div>
+        <div class="uml-compartment">
+          <div class="attr-row"><span>id</span><span class="attr-type">Int PK</span></div>
+          <div class="attr-row"><span>name, email</span><span class="attr-type">String</span></div>
+          <div class="attr-row"><span>role</span><span class="attr-type">Role</span></div>
+        </div>
+      </div>
+
+      <div class="uml-box" id="tbl-UserOutlet" style="left:40px; top:385px;">
+        <div class="uml-title c-auth">UserOutlet</div>
+        <div class="uml-compartment">
+          <div class="attr-row"><span>userId</span><span class="attr-type">Int FK</span></div>
+          <div class="attr-row"><span>outletId</span><span class="attr-type">Int FK</span></div>
+        </div>
+      </div>
+
+      <div class="uml-box" id="tbl-Outlet" style="left:40px; top:555px;">
+        <div class="uml-title c-auth">Outlet &amp; OutletType</div>
+        <div class="uml-compartment">
+          <div class="attr-row"><span>id, code</span><span class="attr-type">Int PK, String</span></div>
+          <div class="attr-row"><span>name</span><span class="attr-type">String</span></div>
+          <div class="attr-row"><span>hasTables, usesRecipes</span><span class="attr-type">Boolean</span></div>
+        </div>
+      </div>
+
+      <div class="uml-box" id="tbl-Terminal" style="left:40px; top:865px;">
+        <div class="uml-title c-auth">Terminal</div>
+        <div class="uml-compartment">
+          <div class="attr-row"><span>id, outletId</span><span class="attr-type">Int PK, Int FK</span></div>
+          <div class="attr-row"><span>name, active</span><span class="attr-type">String, Boolean</span></div>
+        </div>
+      </div>
+
+      <!-- ================= CATALOG & STOCK (TOP-CENTER) ================= -->
+      <div class="uml-box" id="tbl-Product" style="left:420px; top:40px;">
+        <div class="uml-title c-catalog">Product &amp; Category</div>
+        <div class="uml-compartment">
+          <div class="attr-row"><span>id, sku</span><span class="attr-type">Int PK, String?</span></div>
+          <div class="attr-row"><span>name, type</span><span class="attr-type">String</span></div>
+          <div class="attr-row"><span>price, costPrice</span><span class="attr-type">Float</span></div>
+        </div>
+        <div class="uml-compartment">
+          <div class="fn-row"><span class="fn-tag minor">minor</span><span class="fn-name">GET /api/products</span></div>
+        </div>
+      </div>
+
+      <div class="uml-box" id="tbl-RecipeItem" style="left:820px; top:40px;">
+        <div class="uml-title c-catalog">RecipeItem</div>
+        <div class="uml-compartment">
+          <div class="attr-row"><span>id, productId</span><span class="attr-type">Int PK, Int FK</span></div>
+          <div class="attr-row"><span>ingredientId</span><span class="attr-type">Int FK</span></div>
+          <div class="attr-row"><span>quantity, unit</span><span class="attr-type">Float, String</span></div>
+        </div>
+      </div>
+
+      <div class="uml-box" id="tbl-OutletProduct" style="left:420px; top:325px;">
+        <div class="uml-title c-catalog">OutletProduct (Inventory)</div>
+        <div class="uml-compartment">
+          <div class="attr-row"><span>outletId, productId</span><span class="attr-type">@@unique</span></div>
+          <div class="attr-row"><span>stock, minStock</span><span class="attr-type">Float</span></div>
+          <div class="attr-row"><span>price</span><span class="attr-type">Float?</span></div>
+        </div>
+        <div class="uml-compartment">
+          <div class="fn-row"><span class="fn-tag major">major</span><span class="fn-name">POST /api/products/stock-adjust</span></div>
+          <div class="fn-row"><span class="fn-tag major">major</span><span class="fn-name">transferStock()</span></div>
+        </div>
+      </div>
+
+      <div class="uml-box" id="tbl-StockLog" style="left:820px; top:200px;">
+        <div class="uml-title c-catalog">StockLog</div>
+        <div class="uml-compartment">
+          <div class="attr-row"><span>outletId, productId</span><span class="attr-type">Int FK</span></div>
+          <div class="attr-row"><span>type</span><span class="attr-type">IN|OUT|ADJUST|TRANSFER</span></div>
+          <div class="attr-row"><span>quantity, note</span><span class="attr-type">Float, String?</span></div>
+        </div>
+        <div class="uml-compartment">
+          <div class="fn-row"><span class="fn-tag minor">minor</span><span class="fn-name">Generated automatically on purchase</span></div>
+        </div>
+      </div>
+
+      <!-- ================= SALES & ORDERS (CENTER) ================= -->
+      <div class="uml-box" id="tbl-Sale" style="left:420px; top:600px;">
+        <div class="uml-title c-sales">Sale &amp; SaleItem</div>
+        <div class="uml-compartment">
+          <div class="attr-row"><span>id, outletId, userId</span><span class="attr-type">Int</span></div>
+          <div class="attr-row"><span>total, discount</span><span class="attr-type">Float</span></div>
+        </div>
+      </div>
+
+      <div class="uml-box" id="tbl-Order" style="left:420px; top:920px;">
+        <div class="uml-title c-orders">Order &amp; OrderItem</div>
+        <div class="uml-compartment">
+          <div class="attr-row"><span>id, orderNumber</span><span class="attr-type">Int PK, String</span></div>
+          <div class="attr-row"><span>status, paymentStatus</span><span class="attr-type">Enum</span></div>
+        </div>
+      </div>
+
+      <!-- ================= CUSTOMER & CREDIT (CENTER-RIGHT) ================= -->
+      <div class="uml-box" id="tbl-Customer" style="left:820px; top:510px;">
+        <div class="uml-title c-credit">Customer</div>
+        <div class="uml-compartment">
+          <div class="attr-row"><span>id, name, phone</span><span class="attr-type">Int PK, String</span></div>
+          <div class="attr-row"><span>creditLimit, creditUsed</span><span class="attr-type">Float</span></div>
+        </div>
+      </div>
+
+      <div class="uml-box" id="tbl-CreditPayment" style="left:1220px; top:550px;">
+        <div class="uml-title c-credit">CreditPayment (Customer)</div>
+        <div class="uml-compartment">
+          <div class="attr-row"><span>id, sessionId</span><span class="attr-type">Int PK, Int FK</span></div>
+          <div class="attr-row"><span>amount</span><span class="attr-type">Float</span></div>
+        </div>
+      </div>
+
+      <!-- ================= TABLES & DINING ================= -->
+      <div class="uml-box" id="tbl-Table" style="left:820px; top:860px;">
+        <div class="uml-title c-tables">Table</div>
+        <div class="uml-compartment">
+          <div class="attr-row"><span>id, outletId</span><span class="attr-type">Int PK, Int FK</span></div>
+          <div class="attr-row"><span>name, capacity</span><span class="attr-type">String, Int</span></div>
+        </div>
+      </div>
+
+      <div class="uml-box" id="tbl-TableSession" style="left:1220px; top:800px;">
+        <div class="uml-title c-tables">TableSession</div>
+        <div class="uml-compartment">
+          <div class="attr-row"><span>id, tableId, customerId</span><span class="attr-type">Int, Int, Int?</span></div>
+          <div class="attr-row"><span>status</span><span class="attr-type">OPEN | CLOSED</span></div>
+        </div>
+      </div>
+
+      <div class="uml-box" id="tbl-TableOrder" style="left:1220px; top:1110px;">
+        <div class="uml-title c-tables">TableOrder &amp; Item</div>
+        <div class="uml-compartment">
+          <div class="attr-row"><span>id, sessionId</span><span class="attr-type">Int PK, Int FK</span></div>
+        </div>
+      </div>
+
+      <!-- ================= PURCHASING, INVENTORY LINK, AND VENDOR LEDGER (RIGHT WING) ================= -->
+
+      <!-- New: Purchase Item (Links to Product) -->
+      <div class="uml-box" id="tbl-PurchaseItem" style="left:1220px; top:40px;">
+        <div class="uml-title c-purchase">PurchaseItem</div>
+        <div class="uml-compartment">
+          <div class="attr-row"><span>id, purchaseId</span><span class="attr-type">Int PK, Int FK</span></div>
+          <div class="attr-row"><span>productId</span><span class="attr-type">Int? FK</span></div>
+          <div class="attr-row"><span>name</span><span class="attr-type">String</span></div>
+          <div class="attr-row"><span>quantity, price</span><span class="attr-type">Float</span></div>
+          <div class="attr-row"><span>subtotal</span><span class="attr-type">Float</span></div>
+        </div>
+        <div class="uml-compartment">
+          <div class="fn-row"><span class="fn-tag minor">minor</span><span class="fn-name">If productId != null, increments stock</span></div>
+        </div>
+      </div>
+
+      <!-- New: Sourcing Catalog -->
+      <div class="uml-box" id="tbl-OutletProductSupplier" style="left:1220px; top:290px;">
+        <div class="uml-title c-purchase">OutletProductSupplier</div>
+        <div class="uml-compartment">
+          <div class="attr-row"><span>outletProductId</span><span class="attr-type">Int FK</span></div>
+          <div class="attr-row"><span>supplierId</span><span class="attr-type">Int FK</span></div>
+          <div class="attr-row"><span>costPrice, supplierSku</span><span class="attr-type">Float?, String?</span></div>
+          <div class="attr-row"><span>isPreferred</span><span class="attr-type">Boolean</span></div>
+        </div>
+        <div class="uml-compartment">
+          <div class="fn-row"><span class="fn-tag minor">minor</span><span class="fn-name">Defines vendor product catalog</span></div>
+        </div>
+      </div>
+
+      <!-- Supplier (Vendor Master) -->
+      <div class="uml-box" id="tbl-Supplier" style="left:1620px; top:160px;">
+        <div class="uml-title c-purchase">Supplier (Vendor)</div>
+        <div class="uml-compartment">
+          <div class="attr-row"><span>id, name</span><span class="attr-type">Int PK, String</span></div>
+          <div class="attr-row"><span>phone, email</span><span class="attr-type">String?</span></div>
+        </div>
+        <div class="uml-compartment">
+          <div class="fn-row"><span class="fn-tag major">major</span><span class="fn-name">GET /api/suppliers/[id]/ledger</span></div>
+        </div>
+      </div>
+
+      <!-- Purchase Bill (Increases Debt) -->
+      <div class="uml-box" id="tbl-Purchase" style="left:1620px; top:400px;">
+        <div class="uml-title c-purchase">Purchase (Vendor Bill)</div>
+        <div class="uml-compartment">
+          <div class="attr-row"><span>id, outletId, supplierId</span><span class="attr-type">Int</span></div>
+          <div class="attr-row"><span>total, paid, due</span><span class="attr-type">Float</span></div>
+        </div>
+        <div class="uml-compartment">
+          <div class="fn-row"><span class="fn-tag minor">minor</span><span class="fn-name">Updates Vendor Ledger (Debit)</span></div>
+          <div class="fn-row"><span class="fn-tag major">major</span><span class="fn-name">purchasesService.createPurchase()</span></div>
+          <div class="fn-row"><span class="fn-tag major">major</span><span class="fn-name">[atomic stock sync transaction]</span></div>
+        </div>
+      </div>
+
+      <!-- NEW: Supplier Payment (Decreases Debt) -->
+      <div class="uml-box" id="tbl-SupplierPayment" style="left:1620px; top:630px;">
+        <div class="uml-title c-purchase">SupplierPayment (Ledger)</div>
+        <div class="uml-compartment">
+          <div class="attr-row"><span>id, supplierId</span><span class="attr-type">Int PK, Int FK</span></div>
+          <div class="attr-row"><span>outletId, recordedById</span><span class="attr-type">Int FK</span></div>
+          <div class="attr-row"><span>amount</span><span class="attr-type">Float</span></div>
+          <div class="attr-row"><span>method, note</span><span class="attr-type">String</span></div>
+          <div class="attr-row"><span>createdAt</span><span class="attr-type">DateTime</span></div>
+        </div>
+        <div class="uml-compartment">
+          <div class="fn-row"><span class="fn-tag minor">minor</span><span class="fn-name">Updates Vendor Ledger (Credit)</span></div>
+          <div class="fn-row"><span class="fn-tag major">major</span><span class="fn-name">POST /api/suppliers/[id]/payments</span></div>
+        </div>
+      </div>
+
+      <div class="uml-box" id="tbl-Expense" style="left:1620px; top:900px;">
+        <div class="uml-title c-purchase">Expense</div>
+        <div class="uml-compartment">
+          <div class="attr-row"><span>id, outletId</span><span class="attr-type">Int PK, Int FK</span></div>
+          <div class="attr-row"><span>category, amount, date</span><span class="attr-type">String, Float, Date</span></div>
+        </div>
+        <div class="uml-compartment">
+          <div class="fn-row"><span class="fn-tag minor">minor</span><span class="fn-name">Auto-created by SupplierPayment</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const edges = [
+      // Core Auth & Topology
+      ['tbl-User', 'tbl-UserOutlet', '1 : *'],
+      ['tbl-Outlet', 'tbl-UserOutlet', '1 : *'],
+      ['tbl-Outlet', 'tbl-Terminal', '1 : *'],
+
+      // Inventory
+      ['tbl-Outlet', 'tbl-OutletProduct', '1 : *'],
+      ['tbl-Product', 'tbl-OutletProduct', '1 : *'],
+      ['tbl-Product', 'tbl-RecipeItem', '1 : *'],
+      ['tbl-Product', 'tbl-StockLog', '1 : *'],
+
+      // Sourcing & Vendor Links
+      ['tbl-OutletProduct', 'tbl-OutletProductSupplier', '1 : *'],
+      ['tbl-Supplier', 'tbl-OutletProductSupplier', '1 : *'],
+
+      // Procurement & Restocking Link
+      ['tbl-Supplier', 'tbl-Purchase', '1 : *'],
+      ['tbl-Outlet', 'tbl-Purchase', '1 : *'],
+      ['tbl-Purchase', 'tbl-PurchaseItem', '1 : *'],
+      ['tbl-Product', 'tbl-PurchaseItem', '0..1 : *'], // The inventory restock link!
+
+      // Vendor Ledger Links
+      ['tbl-Supplier', 'tbl-SupplierPayment', '1 : *'],
+      ['tbl-Outlet', 'tbl-SupplierPayment', '1 : *'],
+      ['tbl-User', 'tbl-SupplierPayment', '1 : *'],
+
+      // Sales & Tables
+      ['tbl-Outlet', 'tbl-Sale', '1 : *'],
+      ['tbl-Outlet', 'tbl-Order', '1 : *'],
+      ['tbl-Outlet', 'tbl-Table', '1 : *'],
+      ['tbl-Customer', 'tbl-Sale', '0..1 : *'],
+      ['tbl-Customer', 'tbl-Order', '0..1 : *'],
+      ['tbl-Customer', 'tbl-TableSession', '0..1 : *'],
+      ['tbl-Table', 'tbl-TableSession', '1 : *'],
+      ['tbl-TableSession', 'tbl-TableOrder', '1 : *'],
+      ['tbl-TableSession', 'tbl-CreditPayment', '1 : *'],
+      ['tbl-Outlet', 'tbl-Expense', '1 : *'],
+    ];
+
+    const svg = document.getElementById('wires');
+    const canvas = document.getElementById('canvas');
+    const viewport = document.getElementById('viewport');
+
+    function getAnchor(box, targetBox) {
+      const x1 = box.offsetLeft, y1 = box.offsetTop, w1 = box.offsetWidth, h1 = box.offsetHeight;
+      const x2 = targetBox.offsetLeft, y2 = targetBox.offsetTop, w2 = targetBox.offsetWidth, h2 = targetBox.offsetHeight;
+      const cx1 = x1 + w1 / 2, cy1 = y1 + h1 / 2;
+      const cx2 = x2 + w2 / 2, cy2 = y2 + h2 / 2;
+      const dx = cx2 - cx1, dy = cy2 - cy1;
+
+      if (Math.abs(dx) > Math.abs(dy)) {
+        return dx > 0
+          ? { x: x1 + w1, y: cy1, side: 'R' }
+          : { x: x1, y: cy1, side: 'L' };
+      }
+      return dy > 0
+        ? { x: cx1, y: y1 + h1, side: 'B' }
+        : { x: cx1, y: y1, side: 'T' };
+    }
+
+    function drawWires() {
+      svg.innerHTML = `
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8" />
+          </marker>
+          <marker id="arrow-active" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb" />
+          </marker>
+        </defs>
+      `;
+
+      edges.forEach(([fromId, toId, label], idx) => {
+        const fromEl = document.getElementById(fromId);
+        const toEl = document.getElementById(toId);
+        if (!fromEl || !toEl) return;
+
+        const a = getAnchor(fromEl, toEl);
+        const b = getAnchor(toEl, fromEl);
+
+        let d = '';
+        if (a.side === 'R' || a.side === 'L') {
+          const midX = (a.x + b.x) / 2;
+          d = `M ${a.x} ${a.y} L ${midX} ${a.y} L ${midX} ${b.y} L ${b.x} ${b.y}`;
+        } else {
+          const midY = (a.y + b.y) / 2;
+          d = `M ${a.x} ${a.y} L ${a.x} ${midY} L ${b.x} ${midY} L ${b.x} ${b.y}`;
+        }
+
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute('d', d);
+        path.setAttribute('class', 'wire-path');
+        path.setAttribute('marker-end', 'url(#arrow)');
+        path.dataset.from = fromId;
+        path.dataset.to = toId;
+        svg.appendChild(path);
+
+        const lx = (a.x + b.x) / 2;
+        const ly = (a.y + b.y) / 2;
+        const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        bg.setAttribute('x', lx - 18);
+        bg.setAttribute('y', ly - 8);
+        bg.setAttribute('width', 36);
+        bg.setAttribute('height', 14);
+        bg.setAttribute('class', 'wire-label-bg');
+        svg.appendChild(bg);
+
+        const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        text.setAttribute('x', lx);
+        text.setAttribute('y', ly + 2);
+        text.setAttribute('text-anchor', 'middle');
+        text.setAttribute('class', 'wire-label');
+        text.textContent = label;
+        svg.appendChild(text);
+      });
+    }
+
+    drawWires();
+
+    // Hover highlight
+    const boxes = document.querySelectorAll('.uml-box');
+    boxes.forEach((box) => {
+      box.addEventListener('mouseenter', () => {
+        const id = box.id;
+        const connected = new Set([id]);
+        document.querySelectorAll('.wire-path').forEach((p) => {
+          const isMatch = p.dataset.from === id || p.dataset.to === id;
+          p.classList.toggle('active', isMatch);
+          p.classList.toggle('dimmed', !isMatch);
+          p.setAttribute('marker-end', isMatch ? 'url(#arrow-active)' : 'url(#arrow)');
+          if (isMatch) {
+            connected.add(p.dataset.from);
+            connected.add(p.dataset.to);
+          }
+        });
+        boxes.forEach((b) => {
+          b.classList.toggle('highlight', connected.has(b.id));
+          b.classList.toggle('dimmed', !connected.has(b.id));
+        });
+      });
+
+      box.addEventListener('mouseleave', () => {
+        document.querySelectorAll('.wire-path').forEach((p) => {
+          p.classList.remove('active', 'dimmed');
+          p.setAttribute('marker-end', 'url(#arrow)');
+        });
+        boxes.forEach((b) => b.classList.remove('highlight', 'dimmed'));
+      });
+    });
+
+    // Zoom controls
+    let zoom = 1;
+    const zoomVal = document.getElementById('zoomVal');
+    function setZoom(z) {
+      zoom = Math.min(1.5, Math.max(0.4, z));
+      canvas.style.transform = `scale(${zoom})`;
+      zoomVal.textContent = Math.round(zoom * 100) + '%';
+    }
+
+    document.getElementById('zoomIn').onclick = () => setZoom(zoom + 0.1);
+    document.getElementById('zoomOut').onclick = () => setZoom(zoom - 0.1);
+    document.getElementById('zoomReset').onclick = () => setZoom(1);
+    document.getElementById('zoomFit').onclick = () => {
+      const vw = viewport.clientWidth - 32;
+      const vh = viewport.clientHeight - 32;
+      setZoom(Math.min(vw / 2500, vh / 1500));
+    };
+  </script>
+</body>
+</html>

@@ -2,7 +2,9 @@
 import { useEffect, useState, useCallback } from 'react'
 import Layout from '@/components/Layout'
 import { useAuth, apiFetch } from '@/lib/AuthContext'
-import { TableSkeleton } from '@/components/Skeleton'
+import { CardGridSkeleton, TableSkeleton } from '@/components/Skeleton'
+import Pagination from '@/components/Pagination'
+import { escapeHtml } from '@/lib/printReceipt'
 import toast from 'react-hot-toast'
 import {
     FiPlus, FiSearch, FiStar, FiX, FiShoppingCart,
@@ -130,7 +132,7 @@ function printLedger(customer: { name: string; phone?: string; creditLimit: numb
     const rows = ledger.entries.map(e => `
     <tr>
       <td>${new Date(e.date).toLocaleDateString()}</td>
-      <td>${e.description}<br/><small style="color:#888">${e.ref}</small></td>
+      <td>${escapeHtml(e.description)}<br/><small style="color:#888">${escapeHtml(e.ref)}</small></td>
       <td style="text-align:right">${e.debit > 0 ? e.debit.toLocaleString() : ''}</td>
       <td style="text-align:right;color:#16a34a">${e.credit > 0 ? e.credit.toLocaleString() : ''}</td>
       <td style="text-align:right;font-weight:bold;color:${e.balance > 0 ? '#dc2626' : e.balance < 0 ? '#16a34a' : '#374151'}">
@@ -157,8 +159,8 @@ function printLedger(customer: { name: string; phone?: string; creditLimit: numb
     @page { margin: 12mm; }
   </style>
   </head><body>
-  <h2>Customer Ledger — ${customer.name}</h2>
-  <div class="meta">${customer.phone ?? ''} · Printed: ${new Date().toLocaleString()}</div>
+  <h2>Customer Ledger — ${escapeHtml(customer.name)}</h2>
+  <div class="meta">${escapeHtml(customer.phone ?? '')} · Printed: ${escapeHtml(new Date().toLocaleString())}</div>
   <div class="summary">
     <div><span class="label">Total Spent</span><span class="value">NPR ${ledger.summary.totalSpent.toLocaleString()}</span></div>
     <div><span class="label">Outstanding</span><span class="value" style="color:${ledger.summary.totalOutstanding > 0 ? '#dc2626' : '#16a34a'}">NPR ${ledger.summary.totalOutstanding.toLocaleString()}</span></div>
@@ -197,6 +199,9 @@ function printLedger(customer: { name: string; phone?: string; creditLimit: numb
 export default function CustomersPage() {
     const { token, can } = useAuth()
     const [customers, setCustomers] = useState<Customer[]>([])
+    const [loadingCustomers, setLoadingCustomers] = useState(true)
+    const [customerPage, setCustomerPage] = useState(1)
+    const [ledgerPage, setLedgerPage] = useState(1)
     const [search, setSearch]       = useState('')
     const [showModal, setShowModal] = useState(false)
     const [form, setForm] = useState({
@@ -237,9 +242,14 @@ export default function CustomersPage() {
 
     const fetchCustomers = useCallback(async () => {
         if (!token) return
-        const params = search ? `?search=${encodeURIComponent(search)}` : ''
-        const data = await apiFetch(`/api/customers${params}`, {}, token)
-        setCustomers(data as Customer[])
+        setLoadingCustomers(true)
+        try {
+            const params = search ? `?search=${encodeURIComponent(search)}` : ''
+            const data = await apiFetch(`/api/customers${params}`, {}, token)
+            setCustomers(data as Customer[])
+        } finally {
+            setLoadingCustomers(false)
+        }
     }, [token, search])
 
     useEffect(() => { fetchCustomers() }, [fetchCustomers])
@@ -335,10 +345,11 @@ export default function CustomersPage() {
         try {
             await apiFetch(`/api/orders/${editingOrder.id}`, {
                 method: 'PUT',
-                body: JSON.stringify({
-                    status: orderUpdate.status,
-                    advancePaid: Number(orderUpdate.advancePaid),
-                }),
+                body: JSON.stringify(
+                    orderUpdate.status === 'CANCELLED'
+                        ? { status: 'CANCELLED' }
+                        : { status: orderUpdate.status, advancePaid: Number(orderUpdate.advancePaid) }
+                ),
             }, token)
             toast.success('Order updated')
             setEditingOrder(null)
@@ -457,13 +468,13 @@ export default function CustomersPage() {
                         <input
                             placeholder="Search customers..."
                             value={search}
-                            onChange={e => setSearch(e.target.value)}
+                            onChange={e => { setSearch(e.target.value); setCustomerPage(1) }}
                             className="input pl-10"
                         />
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                        {customers.map(c => (
+                        {customers.slice((customerPage - 1) * 12, customerPage * 12).map(c => (
                             <div
                                 key={c.id}
                                 onClick={() => openDetail(c)}
@@ -506,10 +517,17 @@ export default function CustomersPage() {
                                 )}
                             </div>
                         ))}
-                        {customers.length === 0 && (
+                        {loadingCustomers ? (
+                            <div className="col-span-3">
+                                <CardGridSkeleton count={6} />
+                            </div>
+                        ) : customers.length === 0 && (
                             <p className="col-span-3 text-center py-8 text-gray-400">No customers found</p>
                         )}
                     </div>
+                    {!loadingCustomers && (
+                        <Pagination page={customerPage} pageSize={12} total={customers.length} onPageChange={setCustomerPage} className="mt-4" />
+                    )}
                 </div>
             </div>
 
@@ -520,7 +538,7 @@ export default function CustomersPage() {
                         <h2 className="text-lg font-bold">Add Customer</h2>
                         <div className="grid grid-cols-2 gap-3">
                             <div className="col-span-2">
-                                <label className="label">Name *</label>
+                                <label className="label">Name <span className="text-red-500">*</span></label>
                                 <input className="input" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} placeholder="Full name" />
                             </div>
                             <div>
@@ -596,9 +614,9 @@ export default function CustomersPage() {
                           <span className="text-xs text-gray-500">
                             Limit: <strong>NPR {fmt(detail.creditLimit)}</strong>
                           </span>
-                                                    {creditStats.outstanding > 0 ? (
+                                                    {detail.creditUsed > 0 ? (
                                                         <span className="text-xs text-red-600 font-medium flex items-center gap-1">
-                              <FiAlertCircle size={11} /> NPR {fmt(creditStats.outstanding)} outstanding
+                              <FiAlertCircle size={11} /> NPR {fmt(detail.creditUsed)} used
                             </span>
                                                     ) : (
                                                         <span className="text-xs text-green-600 flex items-center gap-1">
@@ -727,7 +745,7 @@ export default function CustomersPage() {
                                             <div className="flex items-center justify-between mb-1">
                                                 <div className="flex items-center gap-3 flex-wrap">
                                                     {detail.orders.length > 0 && (() => {
-                                                        const totalDue = detail.orders.reduce((s, o) => s + o.balanceDue, 0)
+                                                        const totalDue = detail.orders.filter(o => o.status !== 'CANCELLED').reduce((s, o) => s + o.balanceDue, 0)
                                                         const totalOrders = detail.orders.length
                                                         const pending = detail.orders.filter(o => o.status === 'PENDING' || o.status === 'IN_PROGRESS').length
                                                         return (
@@ -1099,7 +1117,7 @@ export default function CustomersPage() {
                                                             </div>
 
                                                             <div className="divide-y divide-gray-100">
-                                                                {ledger.entries.map(entry => {
+                                                                {ledger.entries.slice((ledgerPage - 1) * 15, ledgerPage * 15).map(entry => {
                                                                     const typeConfig = ledgerTypeConfig(entry.type)
                                                                     return (
                                                                         <div
@@ -1151,6 +1169,7 @@ export default function CustomersPage() {
                                                                     )
                                                                 })}
                                                             </div>
+                                                            <Pagination page={ledgerPage} pageSize={15} total={ledger.entries.length} onPageChange={setLedgerPage} className="px-3 pb-3" />
 
                                                             {/* Footer totals */}
                                                             <div className="grid grid-cols-12 bg-gray-50 border-t-2 border-gray-300 px-3 py-2.5 text-xs font-bold text-gray-700">
@@ -1212,7 +1231,7 @@ export default function CustomersPage() {
                         </div>
 
                         <div>
-                            <label className="label">Payment Amount (NPR) *</label>
+                            <label className="label">Payment Amount (NPR) <span className="text-red-500">*</span></label>
                             <input
                                 type="number" min="1"
                                 className="input"
@@ -1297,7 +1316,7 @@ export default function CustomersPage() {
                             {/* Items */}
                             <div>
                                 <div className="flex items-center justify-between mb-2">
-                                    <label className="label text-xs mb-0">Order Items</label>
+                                    <label className="label text-xs mb-0">Order Items <span className="text-red-500">*</span></label>
                                     <button onClick={addOrderItem} className="text-xs text-blue-600 hover:text-blue-800 flex items-center gap-1">
                                         <FiPlus size={12} /> Add item
                                     </button>
@@ -1381,17 +1400,23 @@ export default function CustomersPage() {
                                     <span>NPR {fmt(orderBalance)}</span>
                                 </div>
                                 {/* Credit limit check */}
-                                {orderBalance > 0 && detail.creditLimit > 0 && (
-                                    <div className={`text-xs flex items-center gap-1 pt-1 ${
-                                        orderBalance > (detail.creditLimit - detail.creditUsed)
-                                            ? 'text-red-600' : 'text-green-600'
-                                    }`}>
-                                        {orderBalance > (detail.creditLimit - detail.creditUsed) ? (
-                                            <><FiAlertCircle size={11} /> Exceeds available credit (NPR {fmt(detail.creditLimit - detail.creditUsed)} left)</>
-                                        ) : (
-                                            <><FiCheckCircle size={11} /> Within credit limit</>
-                                        )}
-                                    </div>
+                                {orderBalance > 0 && (
+                                    detail.creditLimit <= 0 ? (
+                                        <div className="text-xs flex items-center gap-1 pt-1 text-red-600">
+                                            <FiAlertCircle size={11} /> Credit disabled (limit is NPR 0)
+                                        </div>
+                                    ) : (
+                                        <div className={`text-xs flex items-center gap-1 pt-1 ${
+                                            orderBalance > (detail.creditLimit - detail.creditUsed)
+                                                ? 'text-red-600' : 'text-green-600'
+                                        }`}>
+                                            {orderBalance > (detail.creditLimit - detail.creditUsed) ? (
+                                                <><FiAlertCircle size={11} /> Exceeds available credit (NPR {fmt(Math.max(0, detail.creditLimit - detail.creditUsed))} left)</>
+                                            ) : (
+                                                <><FiCheckCircle size={11} /> Within credit limit</>
+                                            )}
+                                        </div>
+                                    )
                                 )}
                             </div>
                         </div>
@@ -1444,7 +1469,13 @@ export default function CustomersPage() {
                             <select
                                 className="input"
                                 value={orderUpdate.status}
-                                onChange={e => setOrderUpdate(d => ({ ...d, status: e.target.value }))}
+                                onChange={e => {
+                                    const nextStatus = e.target.value
+                                    setOrderUpdate(d => ({
+                                        status: nextStatus,
+                                        advancePaid: nextStatus === 'CANCELLED' ? editingOrder.advancePaid.toString() : d.advancePaid,
+                                    }))
+                                }}
                             >
                                 <option value="PENDING">Pending</option>
                                 <option value="IN_PROGRESS">In Progress</option>
@@ -1457,7 +1488,8 @@ export default function CustomersPage() {
                             <label className="label">Total Paid (NPR)</label>
                             <input
                                 type="number" min="0" max={editingOrder.totalAmount}
-                                className="input"
+                                className="input disabled:bg-gray-100 disabled:text-gray-400"
+                                disabled={orderUpdate.status === 'CANCELLED'}
                                 value={orderUpdate.advancePaid}
                                 onChange={e => setOrderUpdate(d => ({ ...d, advancePaid: e.target.value }))}
                             />

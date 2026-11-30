@@ -1,13 +1,23 @@
 // pages/api/users/index.ts
 import { NextApiRequest, NextApiResponse } from 'next'
+import type { Prisma } from '@prisma/client'
 import { withAuth, JWTPayload, hashPassword } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { can } from '@/lib/permissions'
+import { can, parsePermissions } from '@/lib/permissions'
+import { handleApiError, handleMutationError } from '@/lib/apiError'
 
 function assignableRoles(requesterRole: string): string[] {
     if (requesterRole === 'SUPER_ADMIN') return ['SUPER_ADMIN', 'ADMIN', 'STAFF']
     if (requesterRole === 'ADMIN')       return ['ADMIN', 'STAFF']
     return []
+}
+
+async function getRequesterOutletIds(userId: number): Promise<number[]> {
+    const rows = await prisma.userOutlet.findMany({
+        where: { userId },
+        select: { outletId: true },
+    })
+    return rows.map((r) => r.outletId)
 }
 
 async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPayload) {
@@ -16,29 +26,46 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
         if (!can(user.permissions, user.role, 'users', 'view') && !['SUPER_ADMIN', 'ADMIN'].includes(user.role)) {
             return res.status(403).json({ error: 'Forbidden: Insufficient permissions to view users' })
         }
-        const where = user.role === 'ADMIN' ? { role: { not: 'SUPER_ADMIN' as const } } : {}
-        const users = await prisma.user.findMany({
-            where,
-            select: {
-                id: true,
-                name: true,
-                email: true,
-                role: true,
-                active: true,
-                permissions: true,
-                createdAt: true,
-                outlets: {
-                    select: {
-                        outletId: true,
-                        outlet: {
-                            select: { id: true, name: true, code: true },
+
+        try {
+            let where: Record<string, unknown> = {}
+            if (user.role !== 'SUPER_ADMIN') {
+                const requesterOutletIds = await getRequesterOutletIds(user.userId)
+                where = {
+                    role: { not: 'SUPER_ADMIN' as const },
+                    outlets: {
+                        some: {
+                            outletId: { in: requesterOutletIds },
+                        },
+                    },
+                }
+            }
+
+            const users = await prisma.user.findMany({
+                where,
+                select: {
+                    id: true,
+                    name: true,
+                    email: true,
+                    role: true,
+                    active: true,
+                    permissions: true,
+                    createdAt: true,
+                    outlets: {
+                        select: {
+                            outletId: true,
+                            outlet: {
+                                select: { id: true, name: true, code: true },
+                            },
                         },
                     },
                 },
-            },
-            orderBy: { name: 'asc' },
-        })
-        return res.status(200).json(users)
+                orderBy: { name: 'asc' },
+            })
+            return res.status(200).json(users)
+        } catch (err: unknown) {
+            return handleApiError(res, err, 'GET /api/users')
+        }
     }
 
     // ── POST: create user with outlet assignments ─────────────────────────────────
@@ -60,56 +87,72 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
             })
         }
 
-        const existing = await prisma.user.findUnique({ where: { email } })
-        if (existing) return res.status(400).json({ error: 'Email already exists' })
+        const validOutletIds: number[] = Array.isArray(outletIds)
+            ? Array.from(new Set(outletIds.map((id: unknown) => Number(id)).filter((id: number) => Number.isInteger(id) && id > 0)))
+            : []
 
-        const hashed = await hashPassword(password)
-
-        const newUser = await prisma.$transaction(async (tx) => {
-            const u = await tx.user.create({
-                data: {
-                    name,
-                    email,
-                    password: hashed,
-                    role: requestedRole,
-                    permissions: requestedRole === 'SUPER_ADMIN' ? {} : (permissions ?? {}),
-                },
-            })
-
-            // Assign outlets
-            const validOutletIds: number[] = Array.isArray(outletIds)
-                ? outletIds.map((id: unknown) => Number(id)).filter((id: number) => !isNaN(id))
-                : []
-
-            if (validOutletIds.length > 0) {
-                await tx.userOutlet.createMany({
-                    data: validOutletIds.map((oId) => ({
-                        userId: u.id,
-                        outletId: oId,
-                    })),
+        if (user.role !== 'SUPER_ADMIN') {
+            const requesterOutletIds = await getRequesterOutletIds(user.userId)
+            if (validOutletIds.length === 0) {
+                return res.status(400).json({ error: 'At least one assigned outlet within your scope is required' })
+            }
+            const hasUnauthorizedOutlet = validOutletIds.some((oId) => !requesterOutletIds.includes(oId))
+            if (hasUnauthorizedOutlet) {
+                return res.status(403).json({
+                    error: 'Forbidden: You can only assign outlets that you are assigned to',
                 })
             }
+        }
 
-            return tx.user.findUnique({
-                where: { id: u.id },
-                select: {
-                    id: true,
-                    name: true,
-                    email: true,
-                    role: true,
-                    active: true,
-                    permissions: true,
-                    outlets: {
-                        select: {
-                            outletId: true,
-                            outlet: { select: { id: true, name: true, code: true } },
+        try {
+            const existing = await prisma.user.findUnique({ where: { email } })
+            if (existing) return res.status(400).json({ error: 'Email already exists' })
+
+            const hashed = await hashPassword(password)
+
+            const newUser = await prisma.$transaction(async (tx) => {
+                const u = await tx.user.create({
+                    data: {
+                        name,
+                        email,
+                        password: hashed,
+                        role: requestedRole,
+                        permissions: (requestedRole === 'SUPER_ADMIN' ? {} : parsePermissions(permissions)) as Prisma.InputJsonValue,
+                    },
+                })
+
+                if (validOutletIds.length > 0) {
+                    await tx.userOutlet.createMany({
+                        data: validOutletIds.map((oId) => ({
+                            userId: u.id,
+                            outletId: oId,
+                        })),
+                    })
+                }
+
+                return tx.user.findUnique({
+                    where: { id: u.id },
+                    select: {
+                        id: true,
+                        name: true,
+                        email: true,
+                        role: true,
+                        active: true,
+                        permissions: true,
+                        outlets: {
+                            select: {
+                                outletId: true,
+                                outlet: { select: { id: true, name: true, code: true } },
+                            },
                         },
                     },
-                },
+                })
             })
-        })
 
-        return res.status(201).json(newUser)
+            return res.status(201).json(newUser)
+        } catch (err: unknown) {
+            return handleMutationError(res, err, 'POST /api/users', 'Failed to create user')
+        }
     }
 
     return res.status(405).json({ error: 'Method not allowed' })

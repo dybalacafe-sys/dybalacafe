@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import Layout from '@/components/Layout'
 import { useAuth, apiFetch } from '@/lib/AuthContext'
 import { TableSkeleton } from '@/components/Skeleton'
+import Pagination from '@/components/Pagination'
 import toast from 'react-hot-toast'
 import { FiPlus, FiEdit2, FiSearch, FiAlertTriangle, FiRefreshCw, FiTrash2, FiLink, FiChevronDown, FiChevronUp } from 'react-icons/fi'
 
@@ -27,6 +28,7 @@ export default function InventoryPage() {
   const queryClient = useQueryClient()
   const [search, setSearch] = useState('')
   const [typeFilter, setTypeFilter] = useState('')
+  const [page, setPage] = useState(1)
   const [showModal, setShowModal] = useState(false)
   const [showStockModal, setShowStockModal] = useState(false)
   const [showRecipeSection, setShowRecipeSection] = useState(false)
@@ -172,11 +174,11 @@ export default function InventoryPage() {
               <input
                 placeholder="Search products..."
                 value={search}
-                onChange={e => setSearch(e.target.value)}
+                onChange={e => { setSearch(e.target.value); setPage(1) }}
                 className="input pl-10"
               />
             </div>
-            <select value={typeFilter} onChange={e => setTypeFilter(e.target.value)} className="input w-auto">
+            <select value={typeFilter} onChange={e => { setTypeFilter(e.target.value); setPage(1) }} className="input w-auto">
               <option value="">All Types</option>
               <option value="finished">Finished Products</option>
               <option value="raw_material">Raw Materials</option>
@@ -193,7 +195,7 @@ export default function InventoryPage() {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map(p => (
+                {filtered.slice((page - 1) * 15, page * 15).map(p => (
                   <tr key={p.id} className="border-t border-gray-100 hover:bg-gray-50">
                     <td className="px-3 py-3 font-medium text-gray-800">
                       {p.name}
@@ -253,6 +255,9 @@ export default function InventoryPage() {
               <p className="text-center py-8 text-gray-400">No products found in this outlet</p>
             )}
           </div>
+          {!inventoryLoading && (
+            <Pagination page={page} pageSize={15} total={filtered.length} onPageChange={setPage} />
+          )}
         </div>
       </div>
 
@@ -263,7 +268,7 @@ export default function InventoryPage() {
             <h2 className="text-lg font-bold">{editing ? 'Edit Product' : 'Add Product'}</h2>
             <div className="grid grid-cols-2 gap-4">
               <div className="col-span-2">
-                <label className="label">Product Name *</label>
+                <label className="label">Product Name <span className="text-red-500">*</span></label>
                 <input className="input" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
               </div>
               <div>
@@ -399,7 +404,7 @@ export default function InventoryPage() {
               </select>
             </div>
             <div>
-              <label className="label">Quantity ({selectedProduct.unit}) *</label>
+              <label className="label">Quantity ({selectedProduct.unit}) <span className="text-red-500">*</span></label>
               <input
                 type="number" className="input"
                 value={stockAdjust.quantity}

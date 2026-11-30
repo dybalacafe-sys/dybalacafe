@@ -36,6 +36,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
         amount: numAmount,
         description,
         date: date ? new Date(date) : new Date(),
+        createdById: user.userId,
+        updatedById: user.userId,
       },
     })
     return res.status(201).json(expense)

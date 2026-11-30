@@ -23,14 +23,19 @@ interface PosState {
   setCustomerPhone: (phone: string) => void
   setCustomerName: (name: string) => void
   resetCheckout: () => void
+  resetAll: () => void
 }
 
-export const usePosStore = create<PosState>((set) => ({
-  cart: [],
+const INITIAL_POS_STATE = {
+  cart: [] as PosCartItem[],
   discount: 0,
   paymentMethod: 'cash',
   customerPhone: '',
   customerName: '',
+}
+
+export const usePosStore = create<PosState>((set) => ({
+  ...INITIAL_POS_STATE,
   setCart: (updater) =>
     set((state) => ({
       cart: typeof updater === 'function' ? updater(state.cart) : updater,
@@ -39,11 +44,6 @@ export const usePosStore = create<PosState>((set) => ({
   setPaymentMethod: (paymentMethod) => set({ paymentMethod }),
   setCustomerPhone: (customerPhone) => set({ customerPhone }),
   setCustomerName: (customerName) => set({ customerName }),
-  resetCheckout: () =>
-    set({
-      cart: [],
-      discount: 0,
-      customerPhone: '',
-      customerName: '',
-    }),
+  resetCheckout: () => set({ ...INITIAL_POS_STATE }),
+  resetAll: () => set({ ...INITIAL_POS_STATE }),
 }))

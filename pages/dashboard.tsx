@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import Layout from '@/components/Layout'
 import { useAuth, apiFetch } from '@/lib/AuthContext'
+import { DashboardSkeleton } from '@/components/Skeleton'
 import Link from 'next/link'
 import {
   FiShoppingCart, FiPackage, FiAlertTriangle, FiBox,
@@ -83,9 +84,7 @@ export default function DashboardPage() {
 
   if (loading || !data) return (
     <Layout>
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600"></div>
-      </div>
+      <DashboardSkeleton />
     </Layout>
   )
 

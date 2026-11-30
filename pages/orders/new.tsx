@@ -3,10 +3,18 @@ import Layout from '@/components/Layout'
 import { useAuth, apiFetch } from '@/lib/AuthContext'
 import { useRouter } from 'next/router'
 import toast from 'react-hot-toast'
-import { FiPlus, FiTrash2, FiUser, FiStar } from 'react-icons/fi'
+import { FiPlus, FiTrash2, FiUser, FiStar, FiAlertCircle } from 'react-icons/fi'
 
 interface Product { id: number; name: string; price: number }
-interface FoundCustomer { id: number; name: string; phone: string; points: number; type: string }
+interface FoundCustomer {
+  id: number
+  name: string
+  phone: string
+  points: number
+  type: string
+  creditLimit?: number
+  creditUsed?: number
+}
 
 interface OrderItem {
   productId?: number
@@ -16,7 +24,7 @@ interface OrderItem {
 }
 
 export default function NewOrderPage() {
-  const { token, selectedOutlet } = useAuth()
+  const { token, selectedOutlet, can } = useAuth()
   const router = useRouter()
   const [products, setProducts] = useState<Product[]>([])
   const [form, setForm] = useState({
@@ -28,26 +36,41 @@ export default function NewOrderPage() {
   const [loading, setLoading] = useState(false)
   const [foundCustomer, setFoundCustomer] = useState<FoundCustomer | null>(null)
   const [lookingUp, setLookingUp] = useState(false)
+  const [allowCredit, setAllowCredit] = useState(false)
+  const [customerCreditLimit, setCustomerCreditLimit] = useState('')
   const lookupTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const fetchProducts = useCallback(async () => {
-    if (!token) return
-    const data = await apiFetch('/api/products?type=finished', {}, token)
-    setProducts(data as Product[])
-  }, [token])
+    if (!token || !selectedOutlet?.id) return
+    try {
+      const data = await apiFetch('/api/products?type=finished', {}, token)
+      setProducts(Array.isArray(data) ? (data as Product[]) : [])
+    } catch {
+      setProducts([])
+    }
+  }, [token, selectedOutlet?.id])
 
-  useEffect(() => { fetchProducts() }, [fetchProducts, selectedOutlet?.id])
+  useEffect(() => { fetchProducts() }, [fetchProducts])
+
+  useEffect(() => {
+    return () => {
+      if (lookupTimer.current) clearTimeout(lookupTimer.current)
+    }
+  }, [])
 
   // Debounced phone lookup
   const handlePhoneChange = (phone: string) => {
     setForm(f => ({ ...f, customerPhone: phone }))
     setFoundCustomer(null)
+    setAllowCredit(false)
+    setCustomerCreditLimit('')
     if (lookupTimer.current) clearTimeout(lookupTimer.current)
-    if (phone.length >= 7) {
+    const trimmed = phone.trim()
+    if (trimmed.length >= 7) {
       setLookingUp(true)
       lookupTimer.current = setTimeout(async () => {
         try {
-          const data = await apiFetch(`/api/customers/lookup?phone=${encodeURIComponent(phone)}`, {}, token)
+          const data = await apiFetch(`/api/customers/lookup?phone=${encodeURIComponent(trimmed)}`, {}, token)
           const customer = data as FoundCustomer | null
           if (!customer) throw new Error('not found')
           setFoundCustomer(customer)
@@ -73,6 +96,10 @@ export default function NewOrderPage() {
         if (product) {
           updated[i].name = product.name
           updated[i].price = product.price
+        } else if (!Number(value)) {
+          updated[i].productId = undefined
+          updated[i].name = ''
+          updated[i].price = 0
         }
       }
       return updated
@@ -81,13 +108,42 @@ export default function NewOrderPage() {
 
   const total = items.reduce((s, i) => s + i.price * i.quantity, 0)
   const advance = Number(form.advancePaid) || 0
-  const balance = total - advance
+  const balance = Math.max(0, total - advance)
+  const availableCredit =
+    foundCustomer && (foundCustomer.creditLimit ?? 0) > 0
+      ? Math.max(0, (foundCustomer.creditLimit ?? 0) - (foundCustomer.creditUsed ?? 0))
+      : 0
+  const hasCustomerIdentifier = Boolean(foundCustomer) || form.customerPhone.trim().length >= 7
+  const creditInsufficient =
+    hasCustomerIdentifier &&
+    balance > 0 &&
+    (!foundCustomer || (foundCustomer.creditLimit ?? 0) <= 0 || balance > availableCredit)
+  const canEditCustomers = can('customers', 'edit')
+
+  const handleToggleAllowCredit = (checked: boolean) => {
+    setAllowCredit(checked)
+    if (checked) {
+      const neededLimit = (foundCustomer?.creditUsed ?? 0) + balance
+      const existingLimit = foundCustomer?.creditLimit ?? 0
+      const suggested = Math.max(neededLimit, existingLimit, 0)
+      setCustomerCreditLimit(suggested > 0 ? String(suggested) : '1000')
+    } else {
+      setCustomerCreditLimit('')
+    }
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!form.customerName) { toast.error('Customer name required'); return }
-    if (items.some(i => !i.name || i.quantity <= 0 || i.price < 0)) {
+    if (!form.customerName.trim()) { toast.error('Customer name required'); return }
+    if (items.some(i => !i.name.trim() || i.quantity <= 0 || i.price < 0)) {
       toast.error('Please fill all item details'); return
+    }
+    if (advance < 0 || advance > total) {
+      toast.error('Advance paid must be between 0 and order total'); return
+    }
+    const parsedLimit = Number(customerCreditLimit)
+    if (allowCredit && (isNaN(parsedLimit) || parsedLimit <= 0)) {
+      toast.error('Please enter a positive Credit Limit (NPR)'); return
     }
     setLoading(true)
     try {
@@ -95,8 +151,12 @@ export default function NewOrderPage() {
         method: 'POST',
         body: JSON.stringify({
           ...form,
+          customerName: form.customerName.trim(),
+          customerPhone: form.customerPhone.trim() || undefined,
+          advancePaid: advance,
           items,
           customerId: foundCustomer?.id ?? null,
+          ...(allowCredit ? { customerCreditLimit: parsedLimit } : {}),
         }),
       }, token)
       toast.success('Order created!')
@@ -127,23 +187,30 @@ export default function NewOrderPage() {
                   <p className="text-xs text-gray-400 mt-1">Looking up customer...</p>
                 )}
                 {!lookingUp && foundCustomer && (
-                  <div className="mt-2 p-2.5 bg-green-50 border border-green-200 rounded-lg flex items-center gap-2">
-                    <FiUser size={14} className="text-green-600 shrink-0" />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-green-800">{foundCustomer.name}</p>
-                      <p className="text-xs text-green-600 flex items-center gap-1">
-                        <FiStar size={11} className="fill-amber-400 text-amber-400" />
-                        {foundCustomer.points} pts
-                        <span className={`ml-1 px-1.5 rounded-full capitalize ${
-                          foundCustomer.type === 'vip' ? 'bg-yellow-100 text-yellow-800' : 'bg-gray-100 text-gray-600'
-                        }`}>{foundCustomer.type}</span>
-                      </p>
+                  <div className="mt-2 p-2.5 bg-green-50 border border-green-200 rounded-lg space-y-1">
+                    <div className="flex items-center gap-2">
+                      <FiUser size={14} className="text-green-600 shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-green-800">{foundCustomer.name}</p>
+                        <p className="text-xs text-green-600 flex items-center gap-1">
+                          <FiStar size={11} className="fill-amber-400 text-amber-400" />
+                          {foundCustomer.points} pts
+                          <span className={`ml-1 px-1.5 rounded-full capitalize ${
+                            foundCustomer.type === 'vip' ? 'bg-yellow-100 text-yellow-800' : 'bg-gray-100 text-gray-600'
+                          }`}>{foundCustomer.type}</span>
+                        </p>
+                      </div>
                     </div>
+                    <p className={`text-xs ${(foundCustomer.creditLimit ?? 0) > 0 ? 'text-green-700' : 'text-amber-700'}`}>
+                      {(foundCustomer.creditLimit ?? 0) > 0
+                        ? `Credit available: NPR ${availableCredit.toLocaleString()} / ${(foundCustomer.creditLimit ?? 0).toLocaleString()}`
+                        : 'Credit disabled (limit NPR 0)'}
+                    </p>
                   </div>
                 )}
-                {!lookingUp && !foundCustomer && form.customerPhone.length >= 7 && (
+                {!lookingUp && !foundCustomer && form.customerPhone.trim().length >= 7 && (
                   <div className="mt-2 p-2 bg-blue-50 border border-blue-200 rounded-lg">
-                    <p className="text-xs text-blue-700">New customer — enter name below</p>
+                    <p className="text-xs text-blue-700">New customer — defaults to NPR 0 credit limit unless allowed below</p>
                   </div>
                 )}
               </div>
@@ -197,7 +264,7 @@ export default function NewOrderPage() {
                       onChange={e => updateItem(idx, 'productId', Number(e.target.value))}
                     >
                       <option value="">Custom item...</option>
-                      {products.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                      {products.map(p => <option key={p.id} value={p.id}>{p.name} (NPR {p.price.toLocaleString()})</option>)}
                     </select>
                     {!item.productId && (
                       <input
@@ -241,24 +308,77 @@ export default function NewOrderPage() {
               ))}
             </div>
 
-            <div className="border-t border-gray-200 pt-4 space-y-2">
+            <div className="border-t border-gray-200 pt-4 space-y-2.5">
               <div className="flex justify-between text-lg font-bold text-gray-900">
                 <span>Order Total</span>
                 <span>NPR {total.toLocaleString()}</span>
               </div>
-              <div className="flex items-center gap-4">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
                 <label className="label mb-0">Advance Payment (NPR)</label>
-                <input
-                  type="number" min="0" max={total}
-                  className="input w-40 text-right"
-                  value={form.advancePaid}
-                  onChange={e => setForm(f => ({ ...f, advancePaid: e.target.value }))}
-                />
+                <div className="flex items-center gap-2">
+                  {total > 0 && advance < total && (
+                    <button
+                      type="button"
+                      onClick={() => setForm(f => ({ ...f, advancePaid: String(total) }))}
+                      className="text-xs text-blue-600 hover:text-blue-800 border border-blue-200 bg-blue-50 hover:bg-blue-100 rounded-md px-2.5 py-1.5 font-medium transition-colors"
+                    >
+                      Pay Full (NPR {total.toLocaleString()})
+                    </button>
+                  )}
+                  <input
+                    type="number" min="0" max={total}
+                    className="input w-40 text-right"
+                    value={form.advancePaid}
+                    onChange={e => setForm(f => ({ ...f, advancePaid: e.target.value }))}
+                  />
+                </div>
               </div>
               <div className={`flex justify-between text-sm font-medium ${balance > 0 ? 'text-red-600' : 'text-green-600'}`}>
                 <span>Balance Due</span>
                 <span>NPR {balance.toLocaleString()}</span>
               </div>
+
+              {canEditCustomers && hasCustomerIdentifier && ((foundCustomer?.creditLimit ?? 0) <= 0 || creditInsufficient || allowCredit) && (
+                <div className="pt-2 border-t border-gray-200 space-y-2">
+                  <label className="flex items-center gap-2 text-sm font-medium text-gray-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                      checked={allowCredit}
+                      onChange={e => handleToggleAllowCredit(e.target.checked)}
+                    />
+                    <span>
+                      {foundCustomer && (foundCustomer.creditLimit ?? 0) > 0
+                        ? 'Increase customer credit limit for this order'
+                        : 'Allow credit for this customer'}
+                    </span>
+                  </label>
+                  {allowCredit && (
+                    <div className="flex items-center justify-between gap-3 pl-6">
+                      <label className="text-xs text-gray-600">Credit Limit (NPR)</label>
+                      <input
+                        type="number"
+                        min={Math.max(1, (foundCustomer?.creditUsed ?? 0) + balance)}
+                        value={customerCreditLimit}
+                        onChange={e => setCustomerCreditLimit(e.target.value)}
+                        placeholder="e.g. 5000"
+                        className="input w-40 text-right text-sm"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {creditInsufficient && !allowCredit && (
+                <p className="text-xs text-amber-700 flex items-center gap-1">
+                  <FiAlertCircle size={13} className="shrink-0" />
+                  <span>
+                    {foundCustomer && (foundCustomer.creditLimit ?? 0) > 0
+                      ? `Balance exceeds available credit (NPR ${availableCredit.toLocaleString()}). Click Pay Full${canEditCustomers ? ' or increase credit limit' : ''}.`
+                      : `Credit is disabled (limit NPR 0). Click Pay Full${canEditCustomers ? ' or check "Allow credit for this customer"' : ''}.`}
+                  </span>
+                </p>
+              )}
             </div>
           </div>
 

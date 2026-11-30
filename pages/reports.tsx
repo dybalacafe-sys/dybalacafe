@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import Layout from '@/components/Layout'
 import { useAuth, apiFetch } from '@/lib/AuthContext'
+import Pagination from '@/components/Pagination'
 import { TableSkeleton } from '@/components/Skeleton'
 import { Bar, Doughnut } from 'react-chartjs-2'
 import {
@@ -15,6 +16,7 @@ ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend,
 export default function ReportsPage() {
   const { token, can, selectedOutlet } = useAuth()
   const [tab, setTab] = useState<'sales' | 'stock' | 'orders' | 'product-sales'>('sales')
+  const [reportPage, setReportPage] = useState(1)
   const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10))
   const [endDate, setEndDate] = useState(new Date().toISOString().slice(0, 10))
   const { data: reportResult, isFetching: loading, refetch } = useQuery<{
@@ -58,7 +60,7 @@ export default function ReportsPage() {
           {tabs.map(t => (
             <button
               key={t.key}
-              onClick={() => setTab(t.key as typeof tab)}
+              onClick={() => { setTab(t.key as typeof tab); setReportPage(1) }}
               className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                 tab === t.key ? 'bg-blue-600 text-white' : 'bg-white text-gray-600 border border-gray-200 hover:bg-gray-50'
               }`}
@@ -132,7 +134,7 @@ export default function ReportsPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        {salesData.sales?.slice(0, 50).map((sale: { id: number; createdAt: string; items: Array<{ product: { name: string }; quantity: number }>; paymentMethod: string; total: number }) => (
+                        {salesData.sales?.slice((reportPage - 1) * 10, reportPage * 10).map((sale: { id: number; createdAt: string; items: Array<{ product: { name: string }; quantity: number }>; paymentMethod: string; total: number }) => (
                           <tr key={sale.id} className="border-t border-gray-100">
                             <td className="px-3 py-2 text-gray-500">
                               {new Date(sale.createdAt).toLocaleString('en-NP', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
@@ -148,6 +150,7 @@ export default function ReportsPage() {
                     </table>
                     {!salesData.sales?.length && <p className="text-center py-6 text-gray-400">No sales in this period</p>}
                   </div>
+                  <Pagination page={reportPage} pageSize={10} total={salesData.sales?.length ?? 0} onPageChange={setReportPage} />
                 </div>
               </div>
             )}
@@ -175,7 +178,7 @@ export default function ReportsPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        {salesData.products?.map((p: { id: number; name: string; category?: { name: string }; type: string; stock: number; unit: string; costPrice: number; minStock: number }) => (
+                        {salesData.products?.slice((reportPage - 1) * 10, reportPage * 10).map((p: { id: number; name: string; category?: { name: string }; type: string; stock: number; unit: string; costPrice: number; minStock: number }) => (
                           <tr key={p.id} className="border-t border-gray-100">
                             <td className="px-3 py-2 font-medium text-gray-800">{p.name}</td>
                             <td className="px-3 py-2 text-gray-500">{p.category?.name || '-'}</td>
@@ -195,6 +198,7 @@ export default function ReportsPage() {
                       </tbody>
                     </table>
                   </div>
+                  <Pagination page={reportPage} pageSize={10} total={salesData.products?.length ?? 0} onPageChange={setReportPage} />
                 </div>
               </div>
             )}
@@ -229,7 +233,7 @@ export default function ReportsPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        {salesData.orders?.map((o: { id: number; orderNumber: string; customerName: string; status: string; totalAmount: number; advancePaid: number; balanceDue: number }) => (
+                        {salesData.orders?.slice((reportPage - 1) * 10, reportPage * 10).map((o: { id: number; orderNumber: string; customerName: string; status: string; totalAmount: number; advancePaid: number; balanceDue: number }) => (
                           <tr key={o.id} className="border-t border-gray-100">
                             <td className="px-3 py-2 font-mono text-xs">{o.orderNumber}</td>
                             <td className="px-3 py-2">{o.customerName}</td>
@@ -244,6 +248,7 @@ export default function ReportsPage() {
                       </tbody>
                     </table>
                   </div>
+                  <Pagination page={reportPage} pageSize={10} total={salesData.orders?.length ?? 0} onPageChange={setReportPage} />
                 </div>
               </div>
             )}
@@ -284,9 +289,9 @@ export default function ReportsPage() {
                     </thead>
                     <tbody>
                       {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-                      {(data as any[]).map((item: any, idx: number) => (
+                      {(data as any[]).slice((reportPage - 1) * 10, reportPage * 10).map((item: any, idx: number) => (
                         <tr key={item.name} className="border-t border-gray-100">
-                          <td className="px-3 py-2 text-gray-500">{idx + 1}</td>
+                          <td className="px-3 py-2 text-gray-500">{(reportPage - 1) * 10 + idx + 1}</td>
                           <td className="px-3 py-2 font-medium">{item.name}</td>
                           <td className="px-3 py-2 text-right">{item.quantity}</td>
                           <td className="px-3 py-2 text-right">NPR {item.revenue.toLocaleString()}</td>
@@ -296,6 +301,7 @@ export default function ReportsPage() {
                     </tbody>
                   </table>
                   {!(data as unknown[]).length && <p className="text-center py-6 text-gray-400">No sales data</p>}
+                  <Pagination page={reportPage} pageSize={10} total={(data as unknown[]).length} onPageChange={setReportPage} />
                 </div>
               </div>
             )}

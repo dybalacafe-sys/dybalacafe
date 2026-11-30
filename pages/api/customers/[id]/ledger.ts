@@ -111,8 +111,9 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
         })
     }
 
-    // Pre-orders — debit full amount, credit advance paid
-    for (const order of customer.orders) {
+    // Active pre-orders — debit full amount, credit advance paid (skip cancelled orders so balance tracks creditUsed)
+    const activeOrders = customer.orders.filter(o => o.status !== 'CANCELLED')
+    for (const order of activeOrders) {
         const itemNames = order.items.slice(0, 3).map(i => `${i.name} ×${i.quantity}`).join(', ')
         const more = order.items.length > 3 ? ` +${order.items.length - 3} more` : ''
 
@@ -188,13 +189,15 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
     })
 
     totalOutstanding = runningBalance
+    const totalTableCredit = customer.tableSessions.reduce((s, ts) => s + ts.creditAmount, 0)
+    const totalOrderDue = activeOrders.reduce((s, o) => s + o.balanceDue, 0)
 
     return res.status(200).json({
         entries,
         summary: {
             totalSpent,
             totalOutstanding,
-            totalCredit: customer.sales.reduce((s, x) => s + x.total, 0),
+            totalCredit: totalTableCredit + totalOrderDue,
             creditLimit: customer.creditLimit,
             creditUsed: customer.creditUsed,
             points: customer.points,

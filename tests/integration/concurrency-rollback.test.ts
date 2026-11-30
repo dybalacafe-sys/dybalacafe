@@ -381,6 +381,77 @@ test('Integration: Concurrency & Transaction Rollback Suite', async (t) => {
     await testPrisma.table.delete({ where: { id: table.id } })
   })
 
+  await t.test('Concurrency: Parallel credit orders & allocations respect FOR UPDATE locks and zero-limit block', async () => {
+    // 1. Zero credit limit customer must be blocked from unpaid orders
+    const zeroLimitCustomer = await testPrisma.customer.create({
+      data: {
+        name: 'Zero Credit Customer',
+        phone: `9899${Math.floor(100000 + Math.random() * 900000)}`,
+        creditLimit: 0,
+        creditUsed: 0,
+      },
+    })
+    await assert.rejects(
+      async () => {
+        await ordersService.createOrder({
+          outletId: testOutletId,
+          userId: testUserId,
+          customerId: zeroLimitCustomer.id,
+          customerName: zeroLimitCustomer.name,
+          items: [{ name: 'Zero Limit Cake', quantity: 1, price: 500 }],
+          advancePaid: 0,
+        })
+      },
+      /Insufficient customer credit limit/i
+    )
+    await testPrisma.customer.delete({ where: { id: zeroLimitCustomer.id } })
+
+    // 2. Parallel 3,000 NPR credit orders against 5,000 NPR limit -> 1 succeeds, 1 fails
+    const [o1, o2] = await Promise.allSettled([
+      ordersService.createOrder({
+        outletId: testOutletId,
+        userId: testUserId,
+        customerId: testCustomerId,
+        customerName: 'Test Customer',
+        items: [{ name: 'Race Order 1', quantity: 1, price: 3000 }],
+        advancePaid: 0,
+      }),
+      ordersService.createOrder({
+        outletId: testOutletId,
+        userId: testUserId,
+        customerId: testCustomerId,
+        customerName: 'Test Customer',
+        items: [{ name: 'Race Order 2', quantity: 1, price: 3000 }],
+        advancePaid: 0,
+      }),
+    ])
+    assert.equal([o1, o2].filter((r) => r.status === 'fulfilled').length, 1, 'Only 1 concurrent credit order may succeed')
+    assert.equal([o1, o2].filter((r) => r.status === 'rejected').length, 1, 'Second concurrent credit order must reject')
+
+    const winningOrder = ([o1, o2].find((r) => r.status === 'fulfilled') as PromiseFulfilledResult<any>).value
+    let cust = await testPrisma.customer.findUnique({ where: { id: testCustomerId } })
+    assert.equal(cust?.creditUsed, 3000)
+
+    // 3. Parallel cancellations must only refund creditUsed once
+    await Promise.all([
+      ordersService.cancelOrder(winningOrder.id),
+      ordersService.cancelOrder(winningOrder.id),
+    ])
+    cust = await testPrisma.customer.findUnique({ where: { id: testCustomerId } })
+    assert.equal(cust?.creditUsed, 0, 'Concurrent cancellations must not double-decrement creditUsed')
+
+    // 4. Parallel supplier payment allocations (remaining due = 5000, both ask 4000 -> 1 succeeds, 1 fails)
+    const [p1, p2] = await Promise.allSettled([
+      purchasesService.allocatePayment({ outletId: testOutletId, supplierId: testSupplierId, amount: 4000 }),
+      purchasesService.allocatePayment({ outletId: testOutletId, supplierId: testSupplierId, amount: 4000 }),
+    ])
+    assert.equal([p1, p2].filter((r) => r.status === 'fulfilled').length, 1, 'Only 1 concurrent supplier allocation may succeed')
+    assert.equal([p1, p2].filter((r) => r.status === 'rejected').length, 1, 'Second concurrent supplier allocation must fail')
+
+    const afterAlloc = await testPrisma.purchase.findUnique({ where: { id: testPurchaseId } })
+    assert.equal(afterAlloc?.due, 1000, 'Purchase due must be exactly 1000')
+  })
+
   await t.test('Teardown: Clean up isolated test fixtures', async () => {
     // Delete test-created records
     await testPrisma.orderItem.deleteMany({ where: { order: { outletId: testOutletId } } })
