@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from 'next'
 import { withAuth, JWTPayload, getOutletIdFromRequest } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { can } from '@/lib/permissions'
+import { handleMutationError } from '@/lib/apiError'
 
 async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPayload) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
@@ -82,7 +83,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
 
     return res.status(200).json({ message: 'Stock updated', newStock: result })
   } catch (err: unknown) {
-    return res.status(400).json({ error: err instanceof Error ? err.message : 'Adjustment failed' })
+    return handleMutationError(res, err, '/api/products/stock-adjust', 'Adjustment failed')
   }
 }
 

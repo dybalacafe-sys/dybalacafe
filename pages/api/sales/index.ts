@@ -5,6 +5,7 @@ import { salesService } from '@/lib/services/sales.service'
 import { createSaleSchema, getSalesQuerySchema } from '@/lib/schemas/sales.schema'
 import { prisma } from '@/lib/prisma'
 import { isCafeOutlet } from '@/lib/outlet'
+import { isPrismaError } from '@/lib/apiError'
 
 async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPayload) {
   try {
@@ -56,9 +57,17 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
     return res.status(405).json({ error: 'Method not allowed' })
   } catch (err: unknown) {
     console.error('[API /api/sales]', err)
+    if (isPrismaError(err)) {
+      return res.status(500).json({ error: 'Internal server error' })
+    }
     const message = err instanceof Error ? err.message : 'Internal server error'
-    const status = message.startsWith('Forbidden') ? 403 : req.method === 'POST' ? 400 : 500
-    return res.status(status).json({ error: message })
+    if (message.startsWith('Forbidden')) {
+      return res.status(403).json({ error: message })
+    }
+    if (req.method === 'POST') {
+      return res.status(400).json({ error: message })
+    }
+    return res.status(500).json({ error: 'Internal server error' })
   }
 }
 

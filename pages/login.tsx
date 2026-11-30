@@ -21,24 +21,10 @@ export default function LoginPage() {
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error)
-      login(data.token, data.user)
+      await login(data.token, data.user)
       router.push('/dashboard')
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : 'Login failed')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const handleSetup = async () => {
-    setLoading(true)
-    try {
-      const res = await fetch('/api/setup', { method: 'POST' })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error)
-      toast.success(data.message)
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : 'Setup failed')
     } finally {
       setLoading(false)
     }

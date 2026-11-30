@@ -4,16 +4,15 @@ import Head from 'next/head'
 import { useRouter } from 'next/router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthProvider } from '@/lib/AuthContext'
-import Layout from '@/components/Layout'
+import { AppShellGate } from '@/components/AppShellGate'
 import { Toaster } from 'react-hot-toast'
 import '@/styles/globals.css'
-
-const NO_LAYOUT_ROUTES = ['/login', '/setup']
 
 const PAGE_TITLES: Record<string, string> = {
   '/dashboard': 'Dashboard',
   '/pos': 'POS',
   '/table-orders': 'Tables',
+  '/orders': 'Orders',
   '/inventory': 'Inventory',
   '/expenses': 'Expenses & Vendors',
   '/customers': 'Customers & Credit',
@@ -44,7 +43,6 @@ export default function App({ Component, pageProps }: AppProps) {
     }
   }, [])
 
-  const showLayout = !NO_LAYOUT_ROUTES.includes(router.pathname)
   const pageTitle = PAGE_TITLES[router.pathname]
   const fullTitle = pageTitle ? `${pageTitle} | Dybala BMS` : 'Dybala BMS'
 
@@ -56,14 +54,8 @@ export default function App({ Component, pageProps }: AppProps) {
         <meta name="theme-color" content="#2563eb" />
         <link rel="icon" href="/icon.svg" type="image/svg+xml" />
       </Head>
-      <AuthProvider>
-        {showLayout ? (
-          <Layout>
-            <Component {...pageProps} />
-          </Layout>
-        ) : (
-          <Component {...pageProps} />
-        )}
+      <AuthProvider queryClient={queryClient}>
+        <AppShellGate Component={Component} pageProps={pageProps} />
         <Toaster position="top-right" />
       </AuthProvider>
     </QueryClientProvider>

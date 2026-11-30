@@ -2,7 +2,7 @@ import { useEffect, useState, useRef } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import Layout from '@/components/Layout'
 import { useAuth, apiFetch } from '@/lib/AuthContext'
-import { printReceiptHtml, formatBillNumber } from '@/lib/printReceipt'
+import { printReceiptHtml, formatBillNumber, escapeHtml } from '@/lib/printReceipt'
 import { CardGridSkeleton, TableSkeleton } from '@/components/Skeleton'
 import { createSaleSchema } from '@/lib/schemas/sales.schema'
 import { usePosStore } from '@/lib/stores/posStore'
@@ -70,12 +70,12 @@ async function printSaleReceipt(sale: Sale, token: string | null, onPrinted?: ()
   }
   const billNo = formatBillNumber(sale.id, printCount)
   const itemsHtml = sale.items
-    .map(i => `<tr><td>${i.product.name} × ${i.quantity}</td><td class="right">${(i.price * i.quantity).toLocaleString()}</td></tr>`)
+    .map(i => `<tr><td>${escapeHtml(i.product.name)} × ${i.quantity}</td><td class="right">${(i.price * i.quantity).toLocaleString()}</td></tr>`)
     .join('')
   const html = `
-    <div class="center bold large">RECEIPT ${billNo}</div>
+    <div class="center bold large">RECEIPT ${escapeHtml(billNo)}</div>
     <div class="center small muted">${new Date(sale.createdAt).toLocaleString('en-NP')}</div>
-    ${sale.customer ? `<div class="center small">${sale.customer.name} (${sale.customer.phone})</div>` : ''}
+    ${sale.customer ? `<div class="center small">${escapeHtml(sale.customer.name)} (${escapeHtml(sale.customer.phone)})</div>` : ''}
     <div class="divider"></div>
     <table>
       <thead><tr><th>Item</th><th class="right">Amt</th></tr></thead>
@@ -84,7 +84,7 @@ async function printSaleReceipt(sale: Sale, token: string | null, onPrinted?: ()
     <div class="divider"></div>
     ${sale.discount > 0 ? `<div class="row"><span>Discount</span><span>-NPR ${sale.discount.toLocaleString()}</span></div>` : ''}
     <div class="row-bold large"><span>TOTAL</span><span>NPR ${sale.total.toLocaleString()}</span></div>
-    <div class="row small"><span>Payment</span><span style="text-transform:capitalize">${sale.paymentMethod}</span></div>
+    <div class="row small"><span>Payment</span><span style="text-transform:capitalize">${escapeHtml(sale.paymentMethod)}</span></div>
     <div class="divider"></div>
     <div class="center small muted">Thank you!</div>
   `
@@ -106,6 +106,11 @@ export default function POSPage() {
     } else {
       setTerminalId(null)
     }
+    setLastReceipt(null)
+    setCustomerInfo(null)
+    setCustomerLookupState('idle')
+    setSearch('')
+    setHistoryPage(1)
   }, [selectedOutlet])
   const queryClient = useQueryClient()
   const {
@@ -134,7 +139,7 @@ export default function POSPage() {
   const { data: products = [], isLoading: productsLoading } = useQuery<Product[]>({
     queryKey: ['products', selectedOutlet?.id],
     queryFn: () => apiFetch('/api/products?type=finished', {}, token!) as Promise<Product[]>,
-    enabled: !!token,
+    enabled: !!token && !!selectedOutlet?.id,
   })
 
   const { data: salesData, isFetching: historyLoading } = useQuery<{ sales: Sale[]; total: number }>({
@@ -150,7 +155,7 @@ export default function POSPage() {
       const list = Array.isArray(data) ? data : ((data && typeof data === 'object' && Array.isArray((data as any).sales)) ? (data as any).sales : [])
       return { sales: list, total: (data as any)?.total ?? list.length }
     },
-    enabled: !!token && activeTab === 'history',
+    enabled: !!token && !!selectedOutlet?.id && activeTab === 'history',
   })
 
   const sales = salesData?.sales ?? []

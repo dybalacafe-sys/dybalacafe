@@ -2,6 +2,7 @@ import { NextApiRequest, NextApiResponse } from 'next'
 import { withAuth, JWTPayload, getOutletIdFromRequest } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { can } from '@/lib/permissions'
+import { handleMutationError } from '@/lib/apiError'
 
 async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPayload) {
   const outletId = await getOutletIdFromRequest(req, user)
@@ -147,7 +148,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
 
       return res.status(201).json({ message: `Produced ${numQty} × ${product.name} successfully` })
     } catch (err: unknown) {
-      return res.status(400).json({ error: err instanceof Error ? err.message : 'Production failed' })
+      return handleMutationError(res, err, '/api/production', 'Production failed')
     }
   }
 

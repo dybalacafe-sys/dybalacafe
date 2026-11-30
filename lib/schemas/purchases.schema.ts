@@ -18,6 +18,7 @@ export const createPurchaseSchema = z.object({
 export const purchasePaymentSchema = z.object({
   supplierId: z.coerce.number().int().positive('Supplier is required'),
   amount: z.coerce.number().positive('Payment amount must be greater than 0'),
+  method: z.enum(['cash', 'bank', 'cheque']).optional().default('cash'),
   note: z.string().trim().max(500).optional(),
 })
 

@@ -21,7 +21,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
       where,
       include: {
         purchases: {
-          where: { outletId },
+          where: { outletId, deletedAt: null },
           select: {
             id: true,
             total: true,
@@ -72,6 +72,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
         phone: phone ? String(phone).trim() : null,
         email: email ? String(email).trim() : null,
         address: address ? String(address).trim() : null,
+        createdById: user.userId,
+        updatedById: user.userId,
       },
     })
 

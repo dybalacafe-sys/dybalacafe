@@ -1,8 +1,11 @@
 // pages/api/customers/[id]/credit.ts
 import { NextApiRequest, NextApiResponse } from 'next'
-import { withAuth, JWTPayload } from '@/lib/auth'
+import { withAuth, JWTPayload, getOutletIdFromRequest } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { can } from '@/lib/permissions'
+import { handleMutationError } from '@/lib/apiError'
+import { lockCustomerForUpdate } from '@/lib/credit'
+import { lockTableSessionForUpdate } from '@/lib/dbLocks'
 
 async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPayload) {
     const customerId = Number(req.query.id)
@@ -14,22 +17,33 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
         }
 
         const { sessionId, amount, note } = req.body
+        const numSessionId = Number(sessionId)
         const numAmount = Number(amount)
 
-        if (!sessionId || isNaN(numAmount) || numAmount <= 0) {
+        if (!numSessionId || isNaN(numSessionId) || isNaN(numAmount) || numAmount <= 0) {
             return res.status(400).json({ error: 'sessionId and a positive amount are required' })
         }
 
         try {
+            const currentOutletId = await getOutletIdFromRequest(req, user)
+
             const payment = await prisma.$transaction(async (tx) => {
+                // Lock session first, then customer, to serialize concurrent repayments on the same credit session
+                const lockedSession = await lockTableSessionForUpdate(tx, numSessionId)
+                if (!lockedSession) throw new Error('Session not found')
+
                 const session = await tx.tableSession.findUnique({
-                    where: { id: Number(sessionId) },
+                    where: { id: numSessionId },
                     include: {
+                        table: { select: { outletId: true } },
                         creditPayments: { select: { amount: true } },
                     },
                 })
 
                 if (!session) throw new Error('Session not found')
+                if (!session.table || session.table.outletId !== currentOutletId) {
+                    throw new Error('Forbidden: Session belongs to a different outlet')
+                }
                 if (session.customerId !== customerId) {
                     throw new Error('Session does not belong to this customer')
                 }
@@ -44,9 +58,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
                     throw new Error(`Payment exceeds remaining credit (NPR ${remaining.toLocaleString()} due)`)
                 }
 
+                await lockCustomerForUpdate(tx, customerId)
+
                 const p = await tx.creditPayment.create({
                     data: {
-                        sessionId: Number(sessionId),
+                        sessionId: numSessionId,
                         amount: numAmount,
                         note: note ? String(note).trim() : null,
                         recordedById: user.userId,
@@ -57,7 +73,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
                 const newTotal = alreadyPaid + numAmount
                 if (newTotal >= session.creditAmount) {
                     await tx.tableSession.update({
-                        where: { id: Number(sessionId) },
+                        where: { id: numSessionId },
                         data: { creditPaid: true },
                     })
                 }
@@ -68,11 +84,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
                 })
 
                 return p
-            })
+            }, { timeout: 15000 })
 
             return res.status(201).json(payment)
         } catch (err: unknown) {
-            return res.status(400).json({ error: err instanceof Error ? err.message : 'Credit payment failed' })
+            return handleMutationError(res, err, '/api/customers/[id]/credit', 'Credit payment failed')
         }
     }
 

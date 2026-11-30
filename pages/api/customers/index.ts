@@ -17,6 +17,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
             where,
             include: {
                 _count: { select: { orders: true } },
+                orders: {
+                    where: { status: { not: 'CANCELLED' }, balanceDue: { gt: 0 } },
+                    select: { balanceDue: true },
+                },
                 tableSessions: {
                     where: { status: 'CLOSED', creditAmount: { gt: 0 } },
                     select: {
@@ -32,17 +36,15 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
         })
 
         const result = customers.map(c => {
-            const totalCredit = c.tableSessions.reduce((s, ts) => s + ts.creditAmount, 0)
-            const totalCreditPaid = c.tableSessions
-                .filter(ts => ts.creditPaid)
-                .reduce((s, ts) => s + ts.creditAmount, 0)
-            const outstandingCredit = totalCredit - totalCreditPaid
+            const tableCredit = c.tableSessions.reduce((s, ts) => s + ts.creditAmount, 0)
+            const orderDue = c.orders.reduce((s, o) => s + o.balanceDue, 0)
 
             return {
                 ...c,
+                orders: undefined,
                 tableSessions: undefined,
-                creditUsed: outstandingCredit,
-                totalCredit,
+                creditUsed: c.creditUsed,
+                totalCredit: tableCredit + orderDue,
             }
         })
 

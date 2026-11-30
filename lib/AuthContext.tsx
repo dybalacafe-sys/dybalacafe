@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react'
 import { useRouter } from 'next/router'
+import type { QueryClient } from '@tanstack/react-query'
 import { Permissions, ModuleKey, ModulePermission, parsePermissions, can as canCheck, DEFAULT_PERMISSIONS } from './permissions'
+import { usePosStore } from './stores/posStore'
 
 export interface Outlet {
   id: number
@@ -15,7 +17,7 @@ export interface Outlet {
   terminals?: { id: number; name: string; active: boolean }[]
 }
 
-interface User {
+export interface AuthUser {
   userId: number
   name: string
   email: string
@@ -23,37 +25,78 @@ interface User {
   permissions: Permissions
 }
 
-interface AuthContextType {
-  user: User | null
+export interface AuthContextType {
+  user: AuthUser | null
   token: string | null
   outlets: Outlet[]
   selectedOutlet: Outlet | null
   setSelectedOutlet: (outlet: Outlet) => void
   refreshOutlets: () => Promise<void>
-  login: (token: string, user: User) => void
+  login: (token: string, user: AuthUser) => Promise<void>
   logout: () => void
   loading: boolean
+  sidebarCollapsed: boolean
+  toggleSidebarCollapsed: () => void
   can: (module: ModuleKey, action: keyof ModulePermission) => boolean
 }
 
-const AuthContext = createContext<AuthContextType>({
+export const AuthContext = createContext<AuthContextType>({
   user: null,
   token: null,
   outlets: [],
   selectedOutlet: null,
   setSelectedOutlet: () => {},
   refreshOutlets: async () => {},
-  login: () => {},
+  login: async () => {},
   logout: () => {},
   loading: true,
+  sidebarCollapsed: false,
+  toggleSidebarCollapsed: () => {},
   can: () => false,
 })
 
-export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null)
+function clearStoredAuth() {
+  if (typeof window === 'undefined') return
+  localStorage.removeItem('bms_token')
+  localStorage.removeItem('bms_user')
+  localStorage.removeItem('bms_outlet_id')
+}
+
+export function resetClientCaches(
+  queryClient?: Pick<QueryClient, 'clear' | 'removeQueries' | 'invalidateQueries'>,
+  mode: 'auth' | 'outlet' = 'auth'
+) {
+  usePosStore.getState().resetAll()
+  if (!queryClient) return
+  if (mode === 'auth') {
+    queryClient.clear()
+  } else {
+    queryClient.removeQueries({ type: 'inactive' })
+    queryClient.invalidateQueries()
+  }
+}
+
+export function resolveSelectedOutlet(outlets: Outlet[], savedOutletId: string | null): Outlet | null {
+  if (outlets.length === 0) return null
+  if (savedOutletId) {
+    const found = outlets.find((o) => o.id.toString() === savedOutletId)
+    if (found) return found
+  }
+  return outlets[0]
+}
+
+export function AuthProvider({
+  children,
+  queryClient,
+}: {
+  children: ReactNode
+  queryClient?: QueryClient
+}) {
+  const [user, setUser] = useState<AuthUser | null>(null)
   const [token, setToken] = useState<string | null>(null)
   const [outlets, setOutlets] = useState<Outlet[]>([])
   const [selectedOutlet, setSelectedOutletState] = useState<Outlet | null>(null)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [loading, setLoading] = useState(true)
   const router = useRouter()
 
@@ -65,23 +108,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${userToken}`,
         },
+        credentials: 'include',
       })
-      if (!res.ok) return
+      if (!res.ok) {
+        if (res.status === 401) {
+          setOutlets([])
+          setSelectedOutletState(null)
+        }
+        return
+      }
       const data = await res.json()
-      if (!Array.isArray(data)) { setOutlets([]); return; }
+      if (!Array.isArray(data)) {
+        setOutlets([])
+        setSelectedOutletState(null)
+        return
+      }
       setOutlets(data)
 
       const savedOutletId = localStorage.getItem('bms_outlet_id')
-      if (savedOutletId) {
-        const found = data.find((o) => o.id.toString() === savedOutletId)
-        if (found) {
-          setSelectedOutletState(found)
-          return
-        }
-      }
-      if (data.length > 0) {
-        setSelectedOutletState(data[0])
-        localStorage.setItem('bms_outlet_id', data[0].id.toString())
+      const resolved = resolveSelectedOutlet(data, savedOutletId)
+      setSelectedOutletState(resolved)
+      if (resolved && resolved.id.toString() !== savedOutletId) {
+        localStorage.setItem('bms_outlet_id', resolved.id.toString())
       }
     } catch (e) {
       console.error('Failed to load outlets', e)
@@ -89,41 +137,152 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   const setSelectedOutlet = (outlet: Outlet) => {
+    const changed = selectedOutlet?.id !== outlet.id
     setSelectedOutletState(outlet)
     localStorage.setItem('bms_outlet_id', outlet.id.toString())
+    if (changed) {
+      resetClientCaches(queryClient, 'outlet')
+    }
+  }
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('bms_sidebar_collapsed', String(next))
+      }
+      return next
+    })
   }
 
   useEffect(() => {
-    const savedToken = localStorage.getItem('bms_token')
-    const savedUser = localStorage.getItem('bms_user')
-    if (savedToken && savedUser) {
+    let cancelled = false
+
+    const initAuthAndConfig = async () => {
+      // Load persisted UI settings/config first
+      setSidebarCollapsed(localStorage.getItem('bms_sidebar_collapsed') === 'true')
+
+      const savedToken = localStorage.getItem('bms_token')
+      const savedUser = localStorage.getItem('bms_user')
+
+      if (!savedToken) {
+        if (!cancelled) setLoading(false)
+        return
+      }
+
+      let fallbackUser: AuthUser | null = null
+      if (savedUser) {
+        try {
+          const parsed = JSON.parse(savedUser)
+          fallbackUser = {
+            ...parsed,
+            userId: parsed.userId ?? parsed.id,
+            permissions: parsePermissions(parsed.permissions),
+          }
+        } catch {
+          localStorage.removeItem('bms_user')
+        }
+      }
+
       try {
-        const parsed = JSON.parse(savedUser)
-        parsed.permissions = parsePermissions(parsed.permissions)
-        setToken(savedToken)
-        setUser(parsed)
-        refreshOutlets(savedToken)
-      } catch {
-        localStorage.removeItem('bms_token')
-        localStorage.removeItem('bms_user')
+        // Verify auth session and load outlet/system config in parallel before unlocking UI
+        const [meRes] = await Promise.all([
+          fetch('/api/auth/me', {
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${savedToken}`,
+            },
+            credentials: 'include',
+          }),
+          refreshOutlets(savedToken),
+        ])
+
+        if (cancelled) return
+
+        if (meRes.status === 401) {
+          clearStoredAuth()
+          resetClientCaches(queryClient, 'auth')
+          fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => {})
+          setToken(null)
+          setUser(null)
+          setOutlets([])
+          setSelectedOutletState(null)
+          return
+        }
+
+        if (meRes.ok) {
+          const meData = await meRes.json().catch(() => null)
+          if (meData?.user) {
+            const freshUser: AuthUser = {
+              userId: meData.user.id ?? meData.user.userId,
+              name: meData.user.name,
+              email: meData.user.email,
+              role: meData.user.role,
+              permissions: parsePermissions(meData.user.permissions),
+            }
+            localStorage.setItem('bms_user', JSON.stringify(freshUser))
+            setToken(savedToken)
+            setUser(freshUser)
+            return
+          }
+        }
+
+        // Non-401 transient error: use cached user if available
+        if (fallbackUser) {
+          setToken(savedToken)
+          setUser(fallbackUser)
+        } else {
+          clearStoredAuth()
+          resetClientCaches(queryClient, 'auth')
+          setToken(null)
+          setUser(null)
+        }
+      } catch (err) {
+        console.error('Auth initialization error:', err)
+        if (!cancelled) {
+          if (fallbackUser) {
+            setToken(savedToken)
+            setUser(fallbackUser)
+          } else {
+            clearStoredAuth()
+            resetClientCaches(queryClient, 'auth')
+            setToken(null)
+            setUser(null)
+          }
+        }
+      } finally {
+        if (!cancelled) setLoading(false)
       }
     }
-    setLoading(false)
+
+    initAuthAndConfig()
+
+    return () => {
+      cancelled = true
+    }
   }, [])
 
-  const login = (newToken: string, newUser: User) => {
-    const userWithPerms = { ...newUser, permissions: parsePermissions(newUser.permissions) }
-    localStorage.setItem('bms_token', newToken)
-    localStorage.setItem('bms_user', JSON.stringify(userWithPerms))
-    setToken(newToken)
-    setUser(userWithPerms)
-    refreshOutlets(newToken)
+  const login = async (newToken: string, newUser: AuthUser) => {
+    setLoading(true)
+    try {
+      // Clear previous user's caches, cart state, and outlet selection before loading the new session
+      clearStoredAuth()
+      resetClientCaches(queryClient, 'auth')
+      const userWithPerms = { ...newUser, permissions: parsePermissions(newUser.permissions) }
+      localStorage.setItem('bms_token', newToken)
+      localStorage.setItem('bms_user', JSON.stringify(userWithPerms))
+      await refreshOutlets(newToken)
+      setToken(newToken)
+      setUser(userWithPerms)
+    } finally {
+      setLoading(false)
+    }
   }
 
   const logout = () => {
-    localStorage.removeItem('bms_token')
-    localStorage.removeItem('bms_user')
-    localStorage.removeItem('bms_outlet_id')
+    clearStoredAuth()
+    resetClientCaches(queryClient, 'auth')
+    fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => {})
     setToken(null)
     setUser(null)
     setOutlets([])
@@ -148,6 +307,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         login,
         logout,
         loading,
+        sidebarCollapsed,
+        toggleSidebarCollapsed,
         can,
       }}
     >

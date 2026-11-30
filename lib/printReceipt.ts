@@ -1,4 +1,18 @@
 /**
+ * Escapes HTML special characters so untrusted strings cannot execute XSS
+ * when interpolated into print receipt or ledger templates.
+ */
+export function escapeHtml(value: unknown): string {
+  if (value === null || value === undefined) return ''
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+/**
  * Formats a bill/receipt number as #000001 on first print,
  * and #000001(1), #000001(2), ... on reprints.
  */

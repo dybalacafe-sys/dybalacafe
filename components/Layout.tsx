@@ -3,11 +3,12 @@ import Link from 'next/link'
 import { useRouter } from 'next/router'
 import { useAuth } from '@/lib/AuthContext'
 import DateTimePicker from '@/components/DateTimePicker'
+import { AppShellSkeleton } from '@/components/Skeleton'
 import { isCafeOutlet } from '@/lib/outlet'
 import {
   FiHome, FiShoppingCart, FiUsers,
   FiBarChart2, FiLogOut, FiMenu, FiX, FiDollarSign,
-  FiShoppingBag, FiUser, FiGrid, FiMapPin, FiChevronDown, FiChevronLeft, FiChevronRight, FiPackage
+  FiShoppingBag, FiUser, FiGrid, FiMapPin, FiChevronDown, FiChevronLeft, FiChevronRight, FiPackage, FiTruck
 } from 'react-icons/fi'
 import { ModuleKey } from '@/lib/permissions'
 
@@ -24,7 +25,8 @@ const navItems: NavItem[] = [
   { href: '/table-orders', label: 'Tables', icon: <FiGrid />, module: 'tables' },
   { href: '/orders', label: 'Orders', icon: <FiPackage />, module: 'orders' },
   { href: '/inventory', label: 'Inventory', icon: <FiShoppingBag />, module: 'inventory' },
-  { href: '/expenses', label: 'Expenses & Vendors', icon: <FiDollarSign />, module: 'expenses' },
+  { href: '/expenses', label: 'Expenses', icon: <FiDollarSign />, module: 'expenses' },
+  { href: '/vendors', label: 'Vendors', icon: <FiTruck />, module: 'expenses' },
   { href: '/customers', label: 'Customers / Credit', icon: <FiUser />, module: 'customers' },
   { href: '/reports', label: 'Reports', icon: <FiBarChart2 />, module: 'reports' },
   { href: '/users', label: 'Users', icon: <FiUsers />, module: 'users' },
@@ -44,30 +46,30 @@ export default function Layout({ children }: { children: ReactNode }) {
 }
 
 function LayoutInner({ children }: { children: ReactNode }) {
-  const { user, logout, can, outlets, selectedOutlet, setSelectedOutlet } = useAuth()
+  const {
+    user,
+    loading,
+    logout,
+    can,
+    outlets,
+    selectedOutlet,
+    setSelectedOutlet,
+    sidebarCollapsed,
+    toggleSidebarCollapsed,
+  } = useAuth()
   const router = useRouter()
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
-    if (localStorage.getItem('bms_sidebar_collapsed') === 'true') {
-      setSidebarCollapsed(true)
-    }
     setMounted(true)
   }, [])
 
-  const toggleSidebarCollapsed = () => {
-    setSidebarCollapsed((prev) => {
-      const next = !prev
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('bms_sidebar_collapsed', String(next))
-      }
-      return next
-    })
+  if (loading || !user) {
+    return <AppShellSkeleton sidebarCollapsed={sidebarCollapsed} />
   }
 
-  const isCafe = selectedOutlet?.code === 'CAF' || selectedOutlet?.type?.code === 'CAFE' || selectedOutlet?.name?.toLowerCase().includes('cafe')
+  const isCafe = isCafeOutlet(selectedOutlet)
 
   // In Cafe, POS is hidden. Reports and Users remain in the sidebar as it is.
   const filteredNav = navItems.filter(item => {
@@ -142,12 +144,12 @@ function LayoutInner({ children }: { children: ReactNode }) {
         <div className="p-4 border-t border-gray-700">
           <div className={`flex items-center ${sidebarCollapsed ? 'lg:justify-center' : 'gap-3'} mb-3`}>
             <div className="w-8 h-8 bg-blue-600 rounded-full flex items-center justify-center text-sm font-bold shrink-0">
-              {user?.name?.charAt(0).toUpperCase()}
+              {user.name.charAt(0).toUpperCase()}
             </div>
             {!sidebarCollapsed && (
               <div className="overflow-hidden">
-                <p className="text-sm font-medium text-white truncate">{user?.name}</p>
-                <p className="text-xs text-gray-400">{user?.role?.replace('_', ' ')}</p>
+                <p className="text-sm font-medium text-white truncate">{user.name}</p>
+                <p className="text-xs text-gray-400">{user.role.replace('_', ' ')}</p>
               </div>
             )}
           </div>
@@ -176,7 +178,7 @@ function LayoutInner({ children }: { children: ReactNode }) {
           </button>
 
           <div className="text-sm text-gray-700 font-medium hidden sm:block">
-            Hi, {user?.name}
+            Hi, {user.name}
           </div>
 
           <div className="flex items-center gap-3">

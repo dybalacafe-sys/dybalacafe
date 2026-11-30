@@ -1,8 +1,9 @@
 import jwt from 'jsonwebtoken'
 import bcrypt from 'bcryptjs'
 import { NextApiRequest, NextApiResponse } from 'next'
-import { Permissions, ModuleKey, ModulePermission, can } from './permissions'
+import { Permissions, ModuleKey, ModulePermission, can, parsePermissions } from './permissions'
 import { prisma } from './prisma'
+import { isPrismaError } from './apiError'
 
 const JWT_SECRET = process.env.JWT_SECRET || (process.env.NODE_ENV === 'production' ? '' : 'bms-super-secret-key-2026')
 if (!JWT_SECRET && process.env.NODE_ENV === 'production') {
@@ -101,45 +102,63 @@ export function withAuth(
   options?: AuthOptions | string[]
 ) {
   return async (req: NextApiRequest, res: NextApiResponse) => {
-    let user: JWTPayload
+    let tokenUser: JWTPayload
     try {
       const token = getTokenFromRequest(req)
       if (!token) {
         return res.status(401).json({ error: 'Unauthorized' })
       }
-      user = verifyToken(token)
+      tokenUser = verifyToken(token)
     } catch {
       return res.status(401).json({ error: 'Invalid or expired token' })
     }
 
-    // Active status verification to revoke access for deactivated accounts
+    // Hydrate current role, permissions, and active status from DB to eliminate 7-day JWT revocation lag
     const dbUser = await prisma.user.findUnique({
-      where: { id: user.userId },
-      select: { active: true },
+      where: { id: tokenUser.userId },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        role: true,
+        permissions: true,
+        active: true,
+      },
     })
     if (!dbUser || !dbUser.active) {
       return res.status(401).json({ error: 'Unauthorized: User account is inactive or revoked' })
     }
 
+    const effectiveUser: JWTPayload = {
+      userId: dbUser.id ?? tokenUser.userId,
+      email: dbUser.email ?? tokenUser.email,
+      name: dbUser.name ?? tokenUser.name,
+      role: dbUser.role,
+      permissions: parsePermissions(dbUser.permissions),
+    }
+
     const roles = Array.isArray(options) ? options : options?.roles
-    if (roles && !roles.includes(user.role)) {
+    if (roles && !roles.includes(effectiveUser.role)) {
       return res.status(403).json({ error: 'Forbidden: Insufficient role' })
     }
 
     const permission = !Array.isArray(options) ? options?.permission : undefined
     if (permission) {
-      if (!can(user.permissions, user.role, permission.module, permission.action)) {
+      if (!can(effectiveUser.permissions, effectiveUser.role, permission.module, permission.action)) {
         return res.status(403).json({ error: `Forbidden: Missing ${permission.module}:${permission.action} permission` })
       }
     }
 
     try {
-      return await handler(req, res, user)
+      return await handler(req, res, effectiveUser)
     } catch (err: unknown) {
       console.error(`[API Error] ${req.method} ${req.url}:`, err)
+      if (isPrismaError(err)) {
+        return res.status(500).json({ error: 'Internal server error' })
+      }
       const msg = err instanceof Error ? err.message : 'Internal server error'
       if (msg.startsWith('Forbidden')) return res.status(403).json({ error: msg })
-      return res.status(500).json({ error: msg })
+      return res.status(500).json({ error: 'Internal server error' })
     }
   }
 }

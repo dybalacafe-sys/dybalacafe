@@ -36,7 +36,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       timestamp: new Date().toISOString(),
       database: {
         status: 'disconnected',
-        error: err instanceof Error ? err.message : 'Database ping failed',
+        error: 'Database connection unavailable',
       },
     })
   }

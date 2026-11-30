@@ -2,9 +2,19 @@ import { NextApiRequest, NextApiResponse } from 'next'
 import { withAuth, JWTPayload, getOutletIdFromRequest } from '@/lib/auth'
 import { purchasesService } from '@/lib/services/purchases.service'
 import { can } from '@/lib/permissions'
+import { handleMutationError } from '@/lib/apiError'
 
 async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPayload) {
-  const outletId = await getOutletIdFromRequest(req, user)
+  if (req.method === 'POST' && req.body?.outletId && ['ADMIN', 'SUPER_ADMIN'].includes(user.role)) {
+    req.headers['x-outlet-id'] = String(req.body.outletId)
+  }
+
+  let outletId: number
+  try {
+    outletId = await getOutletIdFromRequest(req, user)
+  } catch (err: unknown) {
+    return res.status(403).json({ error: err instanceof Error ? err.message : 'Forbidden: Outlet access denied' })
+  }
 
   if (req.method === 'GET') {
     if (!can(user.permissions, user.role, 'expenses', 'view')) {
@@ -30,10 +40,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
         note,
         items,
         date,
+        createdById: user.userId,
       })
       return res.status(201).json(purchase)
     } catch (err: unknown) {
-      return res.status(400).json({ error: err instanceof Error ? err.message : 'Purchase creation failed' })
+      return handleMutationError(res, err, '/api/purchases', 'Purchase creation failed')
     }
   }
 
