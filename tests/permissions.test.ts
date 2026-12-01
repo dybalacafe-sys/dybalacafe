@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   can,
+  isAdminRole,
   parsePermissions,
   DEFAULT_PERMISSIONS,
   FULL_PERMISSIONS,
@@ -52,4 +53,12 @@ test('Permissions: parsePermissions safely parses raw DB JSON or null', () => {
   assert.equal(parsed.inventory.view, true)
   assert.equal(parsed.inventory.edit, false)
   assert.equal(parsed.reports.view, false)
+})
+
+test('Permissions: isAdminRole allows SUPER_ADMIN and ADMIN only', () => {
+  assert.equal(isAdminRole('SUPER_ADMIN'), true)
+  assert.equal(isAdminRole('ADMIN'), true)
+  assert.equal(isAdminRole('STAFF'), false)
+  assert.equal(isAdminRole(null), false)
+  assert.equal(isAdminRole(undefined), false)
 })

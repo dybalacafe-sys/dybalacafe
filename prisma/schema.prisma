@@ -29,6 +29,7 @@ enum PaymentStatus {
 enum SessionStatus {
   OPEN
   CLOSED
+  CANCELLED
 }
 
 // ---------- Outlets ----------

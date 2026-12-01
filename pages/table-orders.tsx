@@ -3,6 +3,7 @@ import { useEffect, useState, useCallback, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import Layout from '@/components/Layout'
 import { useAuth, apiFetch } from '@/lib/AuthContext'
+import { isAdminRole } from '@/lib/permissions'
 import { printReceiptHtml, formatBillNumber, escapeHtml } from '@/lib/printReceipt'
 import { TableSkeleton, CardGridSkeleton } from '@/components/Skeleton'
 import toast from 'react-hot-toast'
@@ -73,6 +74,7 @@ interface SessionDetail {
     grandTotal: number
     printCount?: number
     paymentMethod: string
+    note?: string | null
     table: { name: string; capacity: number }
     openedBy: { name: string }
     closedBy: { name: string } | null
@@ -91,6 +93,7 @@ interface HistorySession {
     totalAmount: number
     discount: number
     paymentMethod: string
+    note?: string | null
     table: { name: string }
     openedBy: { name: string }
     closedBy: { name: string } | null
@@ -189,7 +192,8 @@ function buildWaiterHtml(session: SessionDetail): string {
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function TableOrdersPage() {
-    const { token, selectedOutlet } = useAuth()
+    const { user, token, selectedOutlet } = useAuth()
+    const canCancelSession = isAdminRole(user?.role)
     const [view, setView] = useState<View>('tables')
 
     // Table grid state
@@ -228,6 +232,11 @@ export default function TableOrdersPage() {
     const [checkoutPaidAmount, setCheckoutPaidAmount] = useState('')
     const [checkoutLoading, setCheckoutLoading]   = useState(false)
 
+    // Cancel session state (admin/superadmin only)
+    const [showCancelModal, setShowCancelModal] = useState(false)
+    const [cancelReason, setCancelReason] = useState('')
+    const [cancelLoading, setCancelLoading] = useState(false)
+
     // Print state — managed imperatively via triggerPrint(), no state needed
 
     // History state
@@ -236,6 +245,7 @@ export default function TableOrdersPage() {
     const [historySearch, setHistorySearch] = useState('')
     const [committedSearch, setCommittedSearch] = useState('')
     const [historySort, setHistorySort] = useState<'desc' | 'asc'>('desc')
+    const [historyStatusFilter, setHistoryStatusFilter] = useState<'CLOSED,CANCELLED' | 'CLOSED' | 'CANCELLED'>('CLOSED,CANCELLED')
     const [expandedSession, setExpandedSession] = useState<number | null>(null)
     const HISTORY_LIMIT = 15
 
@@ -270,10 +280,10 @@ export default function TableOrdersPage() {
     }, [token])
 
     const { data: historyData, isFetching: historyLoading } = useQuery<{ sessions: HistorySession[]; total: number }>({
-        queryKey: ['table-sessions', 'closed', selectedOutlet?.id, historyPage, committedSearch, historySort],
+        queryKey: ['table-sessions', 'history', selectedOutlet?.id, historyPage, committedSearch, historySort, historyStatusFilter],
         queryFn: async () => {
             const params = new URLSearchParams({
-                status: 'CLOSED',
+                status: historyStatusFilter,
                 page: String(historyPage),
                 limit: String(HISTORY_LIMIT),
                 sortOrder: historySort,
@@ -297,7 +307,7 @@ export default function TableOrdersPage() {
         setHistoryPage(page)
         setCommittedSearch(searchVal)
         setHistorySort(sortOrder)
-        queryClient.invalidateQueries({ queryKey: ['table-sessions', 'closed', selectedOutlet?.id] })
+        queryClient.invalidateQueries({ queryKey: ['table-sessions', 'history', selectedOutlet?.id] })
     }
 
     // Reset active outlet-specific table/session UI state whenever the selected outlet changes
@@ -306,6 +316,8 @@ export default function TableOrdersPage() {
         setLatestRound(null)
         setShowOrderPanel(false)
         setShowCheckout(false)
+        setShowCancelModal(false)
+        setCancelReason('')
         setOpenSessionModal(null)
         setExpandedSession(null)
         setHistoryPage(1)
@@ -469,6 +481,36 @@ export default function TableOrdersPage() {
         }
     }
 
+    // ── Cancel Session (Admin / SuperAdmin only) ──
+
+    const handleCancelSession = async () => {
+        if (!session) return
+        setCancelLoading(true)
+        try {
+            await apiFetch(`/api/table-sessions/${session.id}`, {
+                method: 'PATCH',
+                body: JSON.stringify({
+                    action: 'cancel',
+                    note: cancelReason.trim() || undefined,
+                }),
+            }, token)
+            toast.success('Table session cancelled. Table is now free.')
+            setShowCancelModal(false)
+            setCancelReason('')
+            setSession(null)
+            setLatestRound(null)
+            setShowOrderPanel(false)
+            setShowCheckout(false)
+            queryClient.invalidateQueries({ queryKey: ['table-sessions', 'history', selectedOutlet?.id] })
+            await fetchTables()
+            setView('tables')
+        } catch (err: unknown) {
+            toast.error(err instanceof Error ? err.message : 'Failed to cancel session')
+        } finally {
+            setCancelLoading(false)
+        }
+    }
+
     // ── Derived ──
 
     const sessionSubtotal = session?.orders.reduce(
@@ -618,7 +660,9 @@ export default function TableOrdersPage() {
                 <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
                     session.status === 'OPEN'
                         ? 'bg-green-100 text-green-700'
-                        : 'bg-gray-100 text-gray-600'
+                        : session.status === 'CANCELLED'
+                            ? 'bg-red-100 text-red-700'
+                            : 'bg-gray-100 text-gray-600'
                 }`}>
                   {session.status}
                 </span>
@@ -662,6 +706,14 @@ export default function TableOrdersPage() {
                                     className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium transition-colors"
                                 >
                                     <FiCheckCircle size={16} /> Checkout
+                                </button>
+                            )}
+                            {session.status === 'OPEN' && canCancelSession && (
+                                <button
+                                    onClick={() => { setCancelReason(''); setShowCancelModal(true) }}
+                                    className="flex items-center gap-2 px-3 py-2 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 text-sm font-medium transition-colors"
+                                >
+                                    <FiXCircle size={15} /> Cancel Session
                                 </button>
                             )}
                         </div>
@@ -745,6 +797,20 @@ export default function TableOrdersPage() {
                                     </div>
                                 </div>
 
+                                {session.status === 'CANCELLED' && (
+                                    <div className="bg-red-50 border border-red-200 rounded-xl p-4">
+                                        <div className="flex items-center gap-2 mb-2">
+                                            <FiXCircle className="text-red-600" size={16} />
+                                            <span className="text-sm font-semibold text-red-800">Session Cancelled</span>
+                                        </div>
+                                        <div className="space-y-1 text-xs text-red-700">
+                                            <p>No inventory was deducted and no bill was charged.</p>
+                                            {session.note && <p>Reason: {session.note}</p>}
+                                            {session.closedBy && <p>Cancelled by: {session.closedBy.name}</p>}
+                                        </div>
+                                    </div>
+                                )}
+
                                 {session.status === 'CLOSED' && (
                                     <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4">
                                         <div className="flex items-center gap-2 mb-2">
@@ -805,6 +871,18 @@ export default function TableOrdersPage() {
                                 />
                             </div>
                             <select
+                                value={historyStatusFilter}
+                                onChange={e => {
+                                    setHistoryStatusFilter(e.target.value as 'CLOSED,CANCELLED' | 'CLOSED' | 'CANCELLED')
+                                    setHistoryPage(1)
+                                }}
+                                className="input py-1.5 text-xs w-auto"
+                            >
+                                <option value="CLOSED,CANCELLED">All History</option>
+                                <option value="CLOSED">Settled Only</option>
+                                <option value="CANCELLED">Cancelled Only</option>
+                            </select>
+                            <select
                                 value={historySort}
                                 onChange={e => {
                                     const nextSort = e.target.value as 'asc' | 'desc'
@@ -840,9 +918,15 @@ export default function TableOrdersPage() {
                                         >
                                             <div className="flex items-center gap-3 flex-wrap">
                                                 <span className="text-sm font-semibold text-gray-800">{s.table.name} · {formatBillNumber(s.id, s.printCount ?? 1)}</span>
-                                                <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full capitalize">
-                          {s.paymentMethod}
-                        </span>
+                                                {s.status === 'CANCELLED' ? (
+                                                    <span className="text-xs bg-red-100 text-red-700 px-2 py-0.5 rounded-full font-medium">
+                                                        Cancelled
+                                                    </span>
+                                                ) : (
+                                                    <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full capitalize">
+                                                        {s.paymentMethod}
+                                                    </span>
+                                                )}
                                                 {s.customerName && (
                                                     <span className="text-xs bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full flex items-center gap-1">
                             <FiUser size={10} /> {s.customerName}
@@ -859,11 +943,18 @@ export default function TableOrdersPage() {
                                             </div>
                                             <div className="flex items-center gap-3 shrink-0">
                                                 <div className="text-right">
-                                                    <p className="text-sm font-bold text-gray-900">NPR {fmt(s.grandTotal)}</p>
-                                                    {s.discount > 0 && (
-                                                        <p className="text-xs text-gray-400">-NPR {fmt(s.discount)} disc.</p>
+                                                    {s.status === 'CANCELLED' ? (
+                                                        <p className="text-xs font-medium text-red-500">Voided</p>
+                                                    ) : (
+                                                        <>
+                                                            <p className="text-sm font-bold text-gray-900">NPR {fmt(s.grandTotal)}</p>
+                                                            {s.discount > 0 && (
+                                                                <p className="text-xs text-gray-400">-NPR {fmt(s.discount)} disc.</p>
+                                                            )}
+                                                        </>
                                                     )}
                                                 </div>
+                                                {s.status !== 'CANCELLED' && (
                                                 <span
                                                     role="button"
                                                     tabIndex={0}
@@ -874,7 +965,7 @@ export default function TableOrdersPage() {
                                                             try {
                                                                 const res = await apiFetch(`/api/table-sessions/${s.id}/print`, { method: 'POST' }, token) as { printCount: number }
                                                                 printCount = res.printCount
-                                                                queryClient.invalidateQueries({ queryKey: ['table-sessions', 'closed'] })
+                                                                queryClient.invalidateQueries({ queryKey: ['table-sessions', 'history'] })
                                                             } catch {
                                                                 // Fallback to local count
                                                             }
@@ -914,6 +1005,7 @@ export default function TableOrdersPage() {
                                                 >
                                                     <FiPrinter size={15} />
                                                 </span>
+                                                )}
                                                 <FiChevronRight
                                                     size={16}
                                                     className={`text-gray-400 transition-transform ${expandedSession === s.id ? 'rotate-90' : ''}`}
@@ -1388,6 +1480,57 @@ export default function TableOrdersPage() {
                             </button>
                             <button onClick={() => setShowCheckout(false)} className="btn-secondary px-4">
                                 Cancel
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Cancel Session Modal (Admin / SuperAdmin only) */}
+            {showCancelModal && session && (
+                <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+                    <div className="bg-white rounded-2xl p-6 w-full max-w-sm shadow-xl space-y-4">
+                        <div>
+                            <h2 className="text-lg font-bold text-gray-900">Cancel Table Session</h2>
+                            <p className="text-sm text-gray-500">{session.table.name}</p>
+                        </div>
+
+                        <div className="flex items-start gap-2 p-3 bg-red-50 border border-red-200 rounded-lg">
+                            <FiAlertCircle className="text-red-500 shrink-0 mt-0.5" size={15} />
+                            <p className="text-xs text-red-700">
+                                This will cancel the open session and immediately free <strong>{session.table.name}</strong>.
+                                {session.orders.length > 0 && (
+                                    <span className="block mt-1">
+                                        {session.orders.length} order round{session.orders.length !== 1 ? 's' : ''} will be voided with <strong>no inventory deducted</strong> and <strong>no bill charged</strong>.
+                                    </span>
+                                )}
+                            </p>
+                        </div>
+
+                        <div>
+                            <label className="label text-sm">Cancellation Reason (optional)</label>
+                            <input
+                                className="input text-sm"
+                                placeholder="e.g. Opened wrong table, guest left..."
+                                value={cancelReason}
+                                onChange={e => setCancelReason(e.target.value)}
+                            />
+                        </div>
+
+                        <div className="flex gap-3">
+                            <button
+                                onClick={handleCancelSession}
+                                disabled={cancelLoading}
+                                className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-semibold text-sm transition-colors disabled:opacity-50"
+                            >
+                                {cancelLoading ? 'Cancelling...' : 'Confirm Cancel'}
+                            </button>
+                            <button
+                                onClick={() => setShowCancelModal(false)}
+                                disabled={cancelLoading}
+                                className="btn-secondary px-4"
+                            >
+                                Keep Open
                             </button>
                         </div>
                     </div>

@@ -25,6 +25,11 @@ export const FULL_PERMISSIONS: Permissions = Object.fromEntries(
     MODULES.map(m => [m.key, full()])
 ) as Permissions
 
+/** Check if a user has an admin-level role (ADMIN or SUPER_ADMIN). */
+export function isAdminRole(role?: string | null): boolean {
+    return role === 'SUPER_ADMIN' || role === 'ADMIN'
+}
+
 /** Check if a user has a specific permission. SUPER_ADMIN always passes. */
 export function can(
     permissions: Permissions | null,
