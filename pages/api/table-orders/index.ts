@@ -40,7 +40,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
         },
     })
     if (!sessionCheck) return res.status(404).json({ error: 'Session not found' })
-    if (sessionCheck.status === 'CLOSED') return res.status(409).json({ error: 'Session is already closed' })
+    if (sessionCheck.status !== 'OPEN') return res.status(409).json({ error: `Session is already ${sessionCheck.status.toLowerCase()}` })
 
     if (user.role !== 'SUPER_ADMIN') {
         const hasAccess = await prisma.userOutlet.findUnique({
@@ -60,7 +60,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
             // Lock session row so rounds cannot be added concurrently with checkout or duplicate round numbers
             const lockedSession = await lockTableSessionForUpdate(tx, numSessionId)
             if (!lockedSession) throw new Error('Session not found')
-            if (lockedSession.status === 'CLOSED') throw new Error('Session is already closed')
+            if (lockedSession.status !== 'OPEN') throw new Error(`Session is already ${lockedSession.status.toLowerCase()}`)
 
             const existingRounds = await tx.tableOrder.count({
                 where: { sessionId: numSessionId },

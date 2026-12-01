@@ -27,7 +27,18 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
         const where: Record<string, unknown> = {
             table: { outletId: currentOutletId },
         }
-        if (status) where.status = status
+        if (typeof status === 'string' && status.trim()) {
+            const validStatuses = new Set(['OPEN', 'CLOSED', 'CANCELLED'])
+            const statuses = status
+                .split(',')
+                .map((s) => s.trim().toUpperCase())
+                .filter((s) => validStatuses.has(s))
+            if (statuses.length === 1) {
+                where.status = statuses[0]
+            } else if (statuses.length > 1) {
+                where.status = { in: statuses }
+            }
+        }
         if (tableId) where.tableId = Number(tableId)
 
         const trimmedSearch = typeof search === 'string' ? search.trim() : ''

@@ -2,12 +2,27 @@
 import { NextApiRequest, NextApiResponse } from 'next'
 import { withAuth, JWTPayload } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { can } from '@/lib/permissions'
+import { can, isAdminRole } from '@/lib/permissions'
 import { handleMutationError } from '@/lib/apiError'
 import { assertCustomerCreditAvailable, lockCustomerForUpdate } from '@/lib/credit'
 import { lockTableSessionForUpdate } from '@/lib/dbLocks'
 
 const POINTS_PER_AMOUNT = 10
+
+const SESSION_DETAIL_INCLUDE = {
+    table: true,
+    openedBy: { select: { name: true } },
+    closedBy: { select: { name: true } },
+    customer: { select: { id: true, name: true, phone: true, points: true } },
+    orders: {
+        orderBy: { roundNumber: 'asc' as const },
+        include: {
+            items: {
+                include: { product: { select: { name: true, unit: true } } },
+            },
+        },
+    },
+}
 
 async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPayload) {
     const id = Number(req.query.id)
@@ -15,20 +30,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
 
     const session = await prisma.tableSession.findUnique({
         where: { id },
-        include: {
-            table: true,
-            openedBy: { select: { name: true } },
-            closedBy: { select: { name: true } },
-            customer: { select: { id: true, name: true, phone: true, points: true } },
-            orders: {
-                orderBy: { roundNumber: 'asc' },
-                include: {
-                    items: {
-                        include: { product: { select: { name: true, unit: true } } },
-                    },
-                },
-            },
-        },
+        include: SESSION_DETAIL_INCLUDE,
     })
     if (!session) return res.status(404).json({ error: 'Session not found' })
 
@@ -50,17 +52,69 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
         return res.status(200).json(session)
     }
 
-    // PATCH: checkout — close session, deduct inventory, award points
+    // PATCH: checkout or cancel an open session
     if (req.method === 'PATCH') {
+        const { action, discount, paymentMethod, note, paidAmount } = req.body
+
+        if (action !== 'checkout' && action !== 'cancel') {
+            return res.status(400).json({ error: 'Unknown action' })
+        }
+
+        if (action === 'cancel') {
+            if (!isAdminRole(user.role)) {
+                return res.status(403).json({ error: 'Forbidden: Only admins can cancel table sessions' })
+            }
+            if (session.status !== 'OPEN') {
+                return res.status(409).json({ error: `Session is already ${session.status.toLowerCase()}` })
+            }
+
+            try {
+                const cancelled = await prisma.$transaction(async (tx) => {
+                    const lockedSession = await lockTableSessionForUpdate(tx, id)
+                    if (!lockedSession) {
+                        throw new Error('Session not found')
+                    }
+                    if (lockedSession.status !== 'OPEN') {
+                        throw new Error('Session is already closed or cancelled')
+                    }
+
+                    const trimmedNote = note !== undefined && String(note).trim() ? String(note).trim() : null
+                    const cancelResult = await tx.tableSession.updateMany({
+                        where: { id, status: 'OPEN' },
+                        data: {
+                            status: 'CANCELLED',
+                            closedById: user.userId,
+                            closedAt: new Date(),
+                            totalAmount: 0,
+                            discount: 0,
+                            grandTotal: 0,
+                            paidAmount: 0,
+                            creditAmount: 0,
+                            creditPaid: true,
+                            ...(trimmedNote ? { note: trimmedNote } : {}),
+                        },
+                    })
+
+                    if (cancelResult.count === 0) {
+                        throw new Error('Session is already closed or cancelled')
+                    }
+
+                    return await tx.tableSession.findUnique({
+                        where: { id },
+                        include: SESSION_DETAIL_INCLUDE,
+                    })
+                }, { timeout: 15000 })
+
+                return res.status(200).json(cancelled)
+            } catch (err: unknown) {
+                return handleMutationError(res, err, '/api/table-sessions/[id]', 'Cancel session failed', ['already closed', 'cancelled'])
+            }
+        }
+
         if (!can(user.permissions, user.role, 'tables', 'edit')) {
             return res.status(403).json({ error: 'Forbidden: Insufficient permissions to close table sessions' })
         }
-        const { action, discount, paymentMethod, note, paidAmount } = req.body
-
-        if (action !== 'checkout') {
-            return res.status(400).json({ error: 'Unknown action' })
-        }
-        if (session.status === 'CLOSED') {
+        if (session.status !== 'OPEN') {
             return res.status(409).json({ error: 'Session already closed' })
         }
 
@@ -254,20 +308,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
 
                 return await tx.tableSession.findUnique({
                     where: { id },
-                    include: {
-                        table: { select: { name: true } },
-                        openedBy: { select: { name: true } },
-                        closedBy: { select: { name: true } },
-                        customer: { select: { name: true, phone: true, points: true } },
-                        orders: {
-                            orderBy: { roundNumber: 'asc' },
-                            include: {
-                                items: {
-                                    include: { product: { select: { name: true, unit: true } } },
-                                },
-                            },
-                        },
-                    },
+                    include: SESSION_DETAIL_INCLUDE,
                 })
             }, { timeout: 15000 })
 

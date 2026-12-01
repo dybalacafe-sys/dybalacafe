@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE `TableSession` MODIFY `status` ENUM('OPEN', 'CLOSED', 'CANCELLED') NOT NULL DEFAULT 'OPEN';
