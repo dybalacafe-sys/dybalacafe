@@ -5,7 +5,7 @@
  * Injects an in-memory mock Prisma Client so tests execute with 100%
  * isolation, zero network reliance, and zero risk of database pollution.
  */
-import test from 'node:test'
+import { test } from 'vitest'
 import assert from 'node:assert/strict'
 
 import { setPrismaClient } from '../lib/prisma'

@@ -1,4 +1,4 @@
-import test from 'node:test'
+import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import type { NextApiRequest, NextApiResponse } from 'next'
 import { signToken } from '../lib/auth'
@@ -36,7 +36,7 @@ function createMockReqRes({
   return { req, res, getStatus: () => statusCode, getBody: () => jsonBody }
 }
 
-test('Table Order Items API: enforces ADMIN/SUPER_ADMIN, reduces qty, cleans up empty rounds, and blocks non-OPEN sessions', async (t) => {
+test('Table Order Items API: enforces ADMIN/SUPER_ADMIN, reduces qty, cleans up empty rounds, and blocks non-OPEN sessions', async () => {
   const prismaAny = prisma as unknown as Record<string, any>
   const originalUserFindUnique = prismaAny.user.findUnique
   const originalUserOutletFindUnique = prismaAny.userOutlet.findUnique
@@ -95,58 +95,58 @@ test('Table Order Items API: enforces ADMIN/SUPER_ADMIN, reduces qty, cleans up 
     return fn(tx)
   }
 
-  t.after(() => {
+  try {
+    // 1. STAFF is denied (403)
+    currentRole = 'STAFF'
+    const staffToken = signToken({ userId: 10, email: 'staff@test.com', name: 'Staff', role: 'STAFF', permissions: FULL_PERMISSIONS })
+    const staffCall = createMockReqRes({
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${staffToken}` },
+      query: { id: '77' },
+    })
+    await tableOrderItemHandler(staffCall.req, staffCall.res)
+    assert.equal(staffCall.getStatus(), 403)
+
+    // 2. ADMIN reduces quantity from 3 to 2 (200)
+    currentRole = 'ADMIN'
+    const adminToken = signToken({ userId: 10, email: 'admin@test.com', name: 'Admin', role: 'ADMIN', permissions: FULL_PERMISSIONS })
+    const patchCall = createMockReqRes({
+      method: 'PATCH',
+      headers: { authorization: `Bearer ${adminToken}` },
+      query: { id: '77' },
+      body: { quantity: 2 },
+    })
+    await tableOrderItemHandler(patchCall.req, patchCall.res)
+    assert.equal(patchCall.getStatus(), 200)
+    assert.equal(updatedItemData?.['quantity'], 2)
+    assert.equal(updatedItemData?.['subtotal'], 300)
+
+    // 3. ADMIN deletes last item in round -> cleans up empty round (200)
+    remainingInRound = 0
+    const deleteCall = createMockReqRes({
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${adminToken}` },
+      query: { id: '77' },
+    })
+    await tableOrderItemHandler(deleteCall.req, deleteCall.res)
+    assert.equal(deleteCall.getStatus(), 200)
+    assert.equal((deleteCall.getBody() as { deleted: boolean; roundDeleted: boolean }).deleted, true)
+    assert.equal((deleteCall.getBody() as { roundDeleted: boolean }).roundDeleted, true)
+    assert.equal(deletedRoundId, 12)
+
+    // 4. Non-OPEN session returns 409
+    sessionStatus = 'CLOSED'
+    const closedCall = createMockReqRes({
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${adminToken}` },
+      query: { id: '77' },
+    })
+    await tableOrderItemHandler(closedCall.req, closedCall.res)
+    assert.equal(closedCall.getStatus(), 409)
+  } finally {
     prismaAny.user.findUnique = originalUserFindUnique
     prismaAny.userOutlet.findUnique = originalUserOutletFindUnique
     prismaAny.tableOrderItem.findUnique = originalItemFindUnique
     prismaAny.$transaction = originalTransaction
-  })
-
-  // 1. STAFF is denied (403)
-  currentRole = 'STAFF'
-  const staffToken = signToken({ userId: 10, email: 'staff@test.com', name: 'Staff', role: 'STAFF', permissions: FULL_PERMISSIONS })
-  const staffCall = createMockReqRes({
-    method: 'DELETE',
-    headers: { authorization: `Bearer ${staffToken}` },
-    query: { id: '77' },
-  })
-  await tableOrderItemHandler(staffCall.req, staffCall.res)
-  assert.equal(staffCall.getStatus(), 403)
-
-  // 2. ADMIN reduces quantity from 3 to 2 (200)
-  currentRole = 'ADMIN'
-  const adminToken = signToken({ userId: 10, email: 'admin@test.com', name: 'Admin', role: 'ADMIN', permissions: FULL_PERMISSIONS })
-  const patchCall = createMockReqRes({
-    method: 'PATCH',
-    headers: { authorization: `Bearer ${adminToken}` },
-    query: { id: '77' },
-    body: { quantity: 2 },
-  })
-  await tableOrderItemHandler(patchCall.req, patchCall.res)
-  assert.equal(patchCall.getStatus(), 200)
-  assert.equal(updatedItemData?.['quantity'], 2)
-  assert.equal(updatedItemData?.['subtotal'], 300)
-
-  // 3. ADMIN deletes last item in round -> cleans up empty round (200)
-  remainingInRound = 0
-  const deleteCall = createMockReqRes({
-    method: 'DELETE',
-    headers: { authorization: `Bearer ${adminToken}` },
-    query: { id: '77' },
-  })
-  await tableOrderItemHandler(deleteCall.req, deleteCall.res)
-  assert.equal(deleteCall.getStatus(), 200)
-  assert.equal((deleteCall.getBody() as { deleted: boolean; roundDeleted: boolean }).deleted, true)
-  assert.equal((deleteCall.getBody() as { roundDeleted: boolean }).roundDeleted, true)
-  assert.equal(deletedRoundId, 12)
-
-  // 4. Non-OPEN session returns 409
-  sessionStatus = 'CLOSED'
-  const closedCall = createMockReqRes({
-    method: 'DELETE',
-    headers: { authorization: `Bearer ${adminToken}` },
-    query: { id: '77' },
-  })
-  await tableOrderItemHandler(closedCall.req, closedCall.res)
-  assert.equal(closedCall.getStatus(), 409)
+  }
 })

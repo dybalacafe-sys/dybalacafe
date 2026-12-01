@@ -1,4 +1,4 @@
-import test from 'node:test'
+import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import { assertCustomerCreditAvailable, getAvailableCredit } from '../lib/credit'
 import { prisma as defaultPrisma, setPrismaClient } from '../lib/prisma'

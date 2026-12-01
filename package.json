@@ -5,7 +5,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --import tsx --test 'tests/*.test.ts'",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "test:integration": "node --import tsx --test 'tests/integration/**/*.test.ts'",
     "test:all": "npm test && npm run test:integration",
     "test:api": "tsx scripts/test-all-apis.ts",
@@ -47,6 +48,7 @@
     "prisma": "^5.17.0",
     "tailwindcss": "^4.3.5",
     "tsx": "^4.23.15",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^3.2.7"
   }
 }

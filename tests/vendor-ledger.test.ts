@@ -1,4 +1,4 @@
-import test from 'node:test'
+import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import { purchasesService } from '../lib/services/purchases.service'
 import { buildSupplierLedger } from '../pages/api/suppliers/[id]/ledger'
