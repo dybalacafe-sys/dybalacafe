@@ -236,6 +236,7 @@ export default function TableOrdersPage() {
     const [showCancelModal, setShowCancelModal] = useState(false)
     const [cancelReason, setCancelReason] = useState('')
     const [cancelLoading, setCancelLoading] = useState(false)
+    const [removingItemId, setRemovingItemId] = useState<number | null>(null)
 
     // Print state — managed imperatively via triggerPrint(), no state needed
 
@@ -511,7 +512,31 @@ export default function TableOrdersPage() {
         }
     }
 
+    const handleUpdateOrderItemQty = async (itemId: number, newQuantity: number) => {
+        if (!session) return
+        setRemovingItemId(itemId)
+        try {
+            if (newQuantity <= 0) {
+                await apiFetch(`/api/table-orders/items/${itemId}`, { method: 'DELETE' }, token)
+                toast.success('Item removed from session')
+            } else {
+                await apiFetch(`/api/table-orders/items/${itemId}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ quantity: newQuantity }),
+                }, token)
+                toast.success('Item quantity updated')
+            }
+            await Promise.all([fetchSession(session.id), fetchTables()])
+        } catch (err: unknown) {
+            toast.error(err instanceof Error ? err.message : 'Failed to update item')
+        } finally {
+            setRemovingItemId(null)
+        }
+    }
+
     // ── Derived ──
+
+    const sessionHasItems = session?.orders.some(o => o.items.length > 0) ?? false
 
     const sessionSubtotal = session?.orders.reduce(
         (s, o) => s + o.items.reduce((a, i) => a + i.subtotal, 0), 0
@@ -711,7 +736,9 @@ export default function TableOrdersPage() {
                             {session.status === 'OPEN' && canCancelSession && (
                                 <button
                                     onClick={() => { setCancelReason(''); setShowCancelModal(true) }}
-                                    className="flex items-center gap-2 px-3 py-2 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 text-sm font-medium transition-colors"
+                                    disabled={sessionHasItems}
+                                    title={sessionHasItems ? 'Remove all ordered items before cancelling' : 'Cancel empty table session'}
+                                    className="flex items-center gap-2 px-3 py-2 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                                 >
                                     <FiXCircle size={15} /> Cancel Session
                                 </button>
@@ -751,7 +778,7 @@ export default function TableOrdersPage() {
                                             </div>
                                             <div className="divide-y divide-gray-100">
                                                 {order.items.map(item => (
-                                                    <div key={item.id} className="flex items-center justify-between px-4 py-2.5">
+                                                    <div key={item.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
                                                         <div className="flex-1">
                                                             <p className="text-sm font-medium text-gray-800">{item.name}</p>
                                                             <p className="text-xs text-gray-400">
@@ -761,6 +788,30 @@ export default function TableOrdersPage() {
                                                         <p className="text-sm font-semibold text-gray-900">
                                                             NPR {fmt(item.subtotal)}
                                                         </p>
+                                                        {session.status === 'OPEN' && canCancelSession && (
+                                                            <div className="flex items-center gap-1">
+                                                                {item.quantity > 1 && (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleUpdateOrderItemQty(item.id, item.quantity - 1)}
+                                                                        disabled={removingItemId === item.id}
+                                                                        title="Reduce quantity by 1"
+                                                                        className="p-1.5 rounded-lg text-gray-500 hover:text-gray-800 hover:bg-gray-100 disabled:opacity-40"
+                                                                    >
+                                                                        <FiMinus size={13} />
+                                                                    </button>
+                                                                )}
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleUpdateOrderItemQty(item.id, 0)}
+                                                                    disabled={removingItemId === item.id}
+                                                                    title="Remove item"
+                                                                    className="p-1.5 rounded-lg text-red-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-40"
+                                                                >
+                                                                    <FiTrash2 size={14} />
+                                                                </button>
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 ))}
                                             </div>

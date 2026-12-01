@@ -36,7 +36,7 @@ function createMockReqRes({
   return { req, res, getStatus: () => statusCode, getBody: () => jsonBody }
 }
 
-test('Table Session Cancel: enforces ADMIN/SUPER_ADMIN role, 409 on non-OPEN, and zero inventory side effects', async (t) => {
+test('Table Session Cancel: enforces ADMIN/SUPER_ADMIN role, empty-session rule, 409 on non-OPEN, and zero inventory side effects', async (t) => {
   const prismaAny = prisma as unknown as Record<string, any>
   const originalUserFindUnique = prismaAny.user.findUnique
   const originalUserOutletFindUnique = prismaAny.userOutlet.findUnique
@@ -45,6 +45,7 @@ test('Table Session Cancel: enforces ADMIN/SUPER_ADMIN role, 409 on non-OPEN, an
 
   let currentRole = 'STAFF'
   let currentSessionStatus = 'OPEN'
+  let currentItemCount = 1
   let lastUpdateData: Record<string, unknown> | null = null
   let outletProductUpdated = false
   let customerUpdated = false
@@ -66,12 +67,15 @@ test('Table Session Cancel: enforces ADMIN/SUPER_ADMIN role, 409 on non-OPEN, an
     openedBy: { name: 'Waiter' },
     closedBy: currentSessionStatus === 'CANCELLED' ? { name: 'Admin' } : null,
     customer: null,
-    orders: [{ id: 1, roundNumber: 1, items: [] }],
+    orders: currentItemCount > 0 ? [{ id: 1, roundNumber: 1, items: [{ id: 9 }] }] : [],
   })
 
   prismaAny.$transaction = async (fn: (tx: any) => Promise<unknown>) => {
     const tx = {
       $queryRaw: async () => [{ id: 55, status: currentSessionStatus, note: 'Initial note' }],
+      tableOrderItem: {
+        count: async () => currentItemCount,
+      },
       tableSession: {
         updateMany: async ({ data }: { data: Record<string, unknown> }) => {
           if (currentSessionStatus !== 'OPEN') return { count: 0 }
@@ -130,10 +134,22 @@ test('Table Session Cancel: enforces ADMIN/SUPER_ADMIN role, 409 on non-OPEN, an
   await tableSessionDetailHandler(staffCall.req, staffCall.res)
   assert.equal(staffCall.getStatus(), 403)
 
-  // 2. ADMIN succeeds (200) and frees table without touching stock or customer
+  // 2. ADMIN cannot cancel a non-empty session (409)
   currentRole = 'ADMIN'
   currentSessionStatus = 'OPEN'
+  currentItemCount = 2
   const adminToken = signToken({ userId: 10, email: 'admin@test.com', name: 'Admin', role: 'ADMIN', permissions: FULL_PERMISSIONS })
+  const nonEmptyCall = createMockReqRes({
+    method: 'PATCH',
+    headers: { authorization: `Bearer ${adminToken}` },
+    query: { id: '55' },
+    body: { action: 'cancel', note: 'Mistake' },
+  })
+  await tableSessionDetailHandler(nonEmptyCall.req, nonEmptyCall.res)
+  assert.equal(nonEmptyCall.getStatus(), 409)
+
+  // 3. ADMIN succeeds (200) on an empty session and frees table without touching stock or customer
+  currentItemCount = 0
   const adminCall = createMockReqRes({
     method: 'PATCH',
     headers: { authorization: `Bearer ${adminToken}` },
@@ -148,7 +164,7 @@ test('Table Session Cancel: enforces ADMIN/SUPER_ADMIN role, 409 on non-OPEN, an
   assert.equal(outletProductUpdated, false)
   assert.equal(customerUpdated, false)
 
-  // 3. Cancelling an already CANCELLED session returns 409
+  // 4. Cancelling an already CANCELLED session returns 409
   const repeatCall = createMockReqRes({
     method: 'PATCH',
     headers: { authorization: `Bearer ${adminToken}` },

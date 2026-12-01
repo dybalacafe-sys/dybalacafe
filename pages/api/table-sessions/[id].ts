@@ -6,23 +6,13 @@ import { can, isAdminRole } from '@/lib/permissions'
 import { handleMutationError } from '@/lib/apiError'
 import { assertCustomerCreditAvailable, lockCustomerForUpdate } from '@/lib/credit'
 import { lockTableSessionForUpdate } from '@/lib/dbLocks'
+import {
+    SESSION_DETAIL_INCLUDE,
+    assertOutletAccess,
+    cancelEmptyTableSession,
+} from '@/lib/services/tables.service'
 
 const POINTS_PER_AMOUNT = 10
-
-const SESSION_DETAIL_INCLUDE = {
-    table: true,
-    openedBy: { select: { name: true } },
-    closedBy: { select: { name: true } },
-    customer: { select: { id: true, name: true, phone: true, points: true } },
-    orders: {
-        orderBy: { roundNumber: 'asc' as const },
-        include: {
-            items: {
-                include: { product: { select: { name: true, unit: true } } },
-            },
-        },
-    },
-}
 
 async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPayload) {
     const id = Number(req.query.id)
@@ -35,13 +25,10 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
     if (!session) return res.status(404).json({ error: 'Session not found' })
 
     // Validate outlet assignment for non-superadmin
-    if (user.role !== 'SUPER_ADMIN') {
-        const hasAccess = await prisma.userOutlet.findUnique({
-            where: { userId_outletId: { userId: user.userId, outletId: session.table.outletId } },
-        })
-        if (!hasAccess) {
-            return res.status(403).json({ error: 'Forbidden: You do not have access to this outlet' })
-        }
+    try {
+        await assertOutletAccess(user, session.table.outletId)
+    } catch (err: unknown) {
+        return res.status(403).json({ error: err instanceof Error ? err.message : 'Forbidden: You do not have access to this outlet' })
     }
 
     // GET: full session detail with all rounds
@@ -69,45 +56,18 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
             }
 
             try {
-                const cancelled = await prisma.$transaction(async (tx) => {
-                    const lockedSession = await lockTableSessionForUpdate(tx, id)
-                    if (!lockedSession) {
-                        throw new Error('Session not found')
-                    }
-                    if (lockedSession.status !== 'OPEN') {
-                        throw new Error('Session is already closed or cancelled')
-                    }
-
-                    const trimmedNote = note !== undefined && String(note).trim() ? String(note).trim() : null
-                    const cancelResult = await tx.tableSession.updateMany({
-                        where: { id, status: 'OPEN' },
-                        data: {
-                            status: 'CANCELLED',
-                            closedById: user.userId,
-                            closedAt: new Date(),
-                            totalAmount: 0,
-                            discount: 0,
-                            grandTotal: 0,
-                            paidAmount: 0,
-                            creditAmount: 0,
-                            creditPaid: true,
-                            ...(trimmedNote ? { note: trimmedNote } : {}),
-                        },
-                    })
-
-                    if (cancelResult.count === 0) {
-                        throw new Error('Session is already closed or cancelled')
-                    }
-
-                    return await tx.tableSession.findUnique({
-                        where: { id },
-                        include: SESSION_DETAIL_INCLUDE,
-                    })
-                }, { timeout: 15000 })
-
+                const cancelled = await cancelEmptyTableSession({
+                    sessionId: id,
+                    userId: user.userId,
+                    note: note !== undefined ? String(note) : undefined,
+                })
                 return res.status(200).json(cancelled)
             } catch (err: unknown) {
-                return handleMutationError(res, err, '/api/table-sessions/[id]', 'Cancel session failed', ['already closed', 'cancelled'])
+                return handleMutationError(res, err, '/api/table-sessions/[id]', 'Cancel session failed', [
+                    'already closed',
+                    'cancelled',
+                    'ordered items',
+                ])
             }
         }
 
