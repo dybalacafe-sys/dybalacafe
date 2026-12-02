@@ -1,7 +1,7 @@
 import { PrismaClient } from '@prisma/client'
 import { SeedProgress } from './progress'
 
-const prisma = new PrismaClient()
+import { prisma } from '../../lib/prisma'
 
 export async function seedOutlets(client: PrismaClient = prisma, progress?: SeedProgress) {
   if (!progress) console.log('🏪 Seeding Outlets & Terminals...')

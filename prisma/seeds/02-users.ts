@@ -2,7 +2,7 @@ import { PrismaClient } from '@prisma/client'
 import bcrypt from 'bcryptjs'
 import { SeedProgress } from './progress'
 
-const prisma = new PrismaClient()
+import { prisma } from '../../lib/prisma'
 
 export async function seedUsers(client: PrismaClient = prisma, progress?: SeedProgress) {
   if (!progress) console.log('👤 Seeding User Accounts & Credentials...')

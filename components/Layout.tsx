@@ -1,3 +1,5 @@
+'use client'
+
 import { ReactNode, createContext, useContext, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/router'

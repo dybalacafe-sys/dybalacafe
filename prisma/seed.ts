@@ -5,7 +5,8 @@ import { seedInventory, CATEGORIES, RAW_MATERIALS, FINISHED } from './seeds/03-i
 import { seedDemoData } from './seeds/04-demo-data'
 import { SeedProgress } from './seeds/progress'
 
-const prisma = new PrismaClient()
+import 'dotenv/config'
+import { prisma } from '../lib/prisma'
 
 async function main() {
   if (process.env.NODE_ENV === 'production' && process.env.ALLOW_PROD_SEED !== 'true') {

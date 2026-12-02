@@ -4,6 +4,7 @@ import { NextApiRequest, NextApiResponse } from 'next'
 import { Permissions, ModuleKey, ModulePermission, can, parsePermissions } from './permissions'
 import { prisma } from './prisma'
 import { isPrismaError } from './apiError'
+import { serverCache } from './cache'
 
 const JWT_SECRET = process.env.JWT_SECRET || (process.env.NODE_ENV === 'production' ? '' : 'bms-super-secret-key-2026')
 if (!JWT_SECRET && process.env.NODE_ENV === 'production') {
@@ -54,34 +55,56 @@ export async function getOutletIdFromRequest(req: NextApiRequest, user?: JWTPayl
 
   if (!requestedOutletId) {
     if (user && user.role !== 'SUPER_ADMIN') {
-      const userAssigned = await prisma.userOutlet.findFirst({
-        where: { userId: user.userId },
-        orderBy: { outletId: 'asc' },
-      })
-      if (!userAssigned) {
-        throw new Error('Forbidden: You have no assigned outlets')
+      const cacheKey = `auth:defaultOutlet:user:${user.userId}`
+      const cached = serverCache.get<number>(cacheKey)
+      if (cached !== null) {
+        requestedOutletId = cached
+      } else {
+        const userAssigned = await prisma.userOutlet.findFirst({
+          where: { userId: user.userId },
+          orderBy: { outletId: 'asc' },
+        })
+        if (!userAssigned) {
+          throw new Error('Forbidden: You have no assigned outlets')
+        }
+        requestedOutletId = userAssigned.outletId
+        serverCache.set(cacheKey, requestedOutletId, 30_000)
       }
-      requestedOutletId = userAssigned.outletId
     } else {
-      const defaultOutlet = await prisma.outlet.findFirst({
-        where: { active: true },
-        orderBy: { id: 'asc' },
-      })
-      if (!defaultOutlet) throw new Error('No active outlet found in system')
-      requestedOutletId = defaultOutlet.id
+      const cacheKey = 'auth:defaultOutlet:superadmin'
+      const cached = serverCache.get<number>(cacheKey)
+      if (cached !== null) {
+        requestedOutletId = cached
+      } else {
+        const defaultOutlet = await prisma.outlet.findFirst({
+          where: { active: true },
+          orderBy: { id: 'asc' },
+        })
+        if (!defaultOutlet) throw new Error('No active outlet found in system')
+        requestedOutletId = defaultOutlet.id
+        serverCache.set(cacheKey, requestedOutletId, 30_000)
+      }
     }
   }
 
   if (user && user.role !== 'SUPER_ADMIN') {
-    const assigned = await prisma.userOutlet.findUnique({
-      where: {
-        userId_outletId: {
-          userId: user.userId,
-          outletId: requestedOutletId,
+    const accessKey = `auth:userOutlet:${user.userId}:${requestedOutletId}`
+    let hasAccess = serverCache.get<boolean>(accessKey)
+    if (hasAccess === null) {
+      const assigned = await prisma.userOutlet.findUnique({
+        where: {
+          userId_outletId: {
+            userId: user.userId,
+            outletId: requestedOutletId,
+          },
         },
-      },
-    })
-    if (!assigned) {
+      })
+      hasAccess = Boolean(assigned)
+      if (hasAccess) {
+        serverCache.set(accessKey, true, 30_000)
+      }
+    }
+    if (!hasAccess) {
       throw new Error('Forbidden: You are not assigned to this outlet')
     }
   }
@@ -113,18 +136,33 @@ export function withAuth(
       return res.status(401).json({ error: 'Invalid or expired token' })
     }
 
-    // Hydrate current role, permissions, and active status from DB to eliminate 7-day JWT revocation lag
-    const dbUser = await prisma.user.findUnique({
-      where: { id: tokenUser.userId },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        role: true,
-        permissions: true,
-        active: true,
-      },
-    })
+    // Hydrate current role, permissions, and active status from DB (cached 15s on warm containers)
+    const userCacheKey = `auth:user:${tokenUser.userId}`
+    let dbUser = serverCache.get<{
+      id: number
+      email: string
+      name: string
+      role: string
+      permissions: unknown
+      active: boolean
+    }>(userCacheKey)
+
+    if (!dbUser) {
+      dbUser = await prisma.user.findUnique({
+        where: { id: tokenUser.userId },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          role: true,
+          permissions: true,
+          active: true,
+        },
+      })
+      if (dbUser && dbUser.active) {
+        serverCache.set(userCacheKey, dbUser, 15_000)
+      }
+    }
     if (!dbUser || !dbUser.active) {
       return res.status(401).json({ error: 'Unauthorized: User account is inactive or revoked' })
     }

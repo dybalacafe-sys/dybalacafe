@@ -8,6 +8,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'fs'
 import { PrismaClient } from '@prisma/client'
+import { PrismaPg } from '@prisma/adapter-pg'
+import { Pool } from 'pg'
 import { salesService } from '../../lib/services/sales.service'
 import { purchasesService } from '../../lib/services/purchases.service'
 import { ordersService } from '../../lib/services/orders.service'
@@ -37,7 +39,7 @@ if (!testDbUrl.includes('test')) {
 }
 
 const testPrisma = new PrismaClient({
-  datasources: { db: { url: testDbUrl } },
+  adapter: new PrismaPg(new Pool({ connectionString: testDbUrl })),
 })
 
 // Inject test database client

@@ -3,6 +3,7 @@ import { NextApiRequest, NextApiResponse } from 'next'
 import { withAuth, JWTPayload, getOutletIdFromRequest } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { can } from '@/lib/permissions'
+import { serverCache } from '@/lib/cache'
 
 async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPayload) {
     if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
@@ -22,6 +23,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
         } catch (err: unknown) {
             return res.status(403).json({ error: err instanceof Error ? err.message : 'Forbidden: Outlet access denied' })
         }
+    }
+
+    const cacheKey = `dashboard:${outletId ?? 'all'}`
+    const cached = serverCache.get<Record<string, unknown>>(cacheKey)
+    if (cached) {
+        return res.status(200).json(cached)
     }
 
     const today = new Date()
@@ -152,7 +159,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
         unit: op.product.unit,
     }))
 
-    return res.status(200).json({
+    const payload = {
         todaySales: {
             total: combinedTotal,
             count: combinedCount,
@@ -167,7 +174,11 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
         recentSales,
         recentOrders,
         recentTableSessions,
-    })
+    }
+
+    serverCache.set(cacheKey, payload, 5_000)
+
+    return res.status(200).json(payload)
 }
 
 export default withAuth(handler)
