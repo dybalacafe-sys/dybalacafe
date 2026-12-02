@@ -137,15 +137,18 @@ export function withAuth(
     }
 
     // Hydrate current role, permissions, and active status from DB (cached 15s on warm containers)
+    const isTest = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST)
     const userCacheKey = `auth:user:${tokenUser.userId}`
-    let dbUser = serverCache.get<{
-      id: number
-      email: string
-      name: string
-      role: string
-      permissions: unknown
-      active: boolean
-    }>(userCacheKey)
+    let dbUser = isTest
+      ? null
+      : serverCache.get<{
+          id: number
+          email: string
+          name: string
+          role: string
+          permissions: unknown
+          active: boolean
+        }>(userCacheKey)
 
     if (!dbUser) {
       dbUser = await prisma.user.findUnique({
@@ -159,7 +162,7 @@ export function withAuth(
           active: true,
         },
       })
-      if (dbUser && dbUser.active) {
+      if (!isTest && dbUser && dbUser.active) {
         serverCache.set(userCacheKey, dbUser, 15_000)
       }
     }
