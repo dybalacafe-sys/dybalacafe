@@ -76,10 +76,7 @@ function LayoutInner({ children }: { children: ReactNode }) {
   // In Cafe, POS is hidden. Reports and Users remain in the sidebar as it is.
   const filteredNav = navItems.filter(item => {
     if (!can(item.module, 'view')) return false
-    if (isCafe && item.module === 'pos') {
-      return false
-    }
-    return true
+    return !(isCafe && item.module === 'pos')
   })
 
   const handleOutletChange = (outletId: number) => {

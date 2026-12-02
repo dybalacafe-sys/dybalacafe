@@ -170,7 +170,7 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: JWTPaylo
 
     let runningBalance = 0
     let totalSpent = 0
-    let totalOutstanding = 0
+    let totalOutstanding: number
 
     const entries: LedgerEntry[] = events.map((e, i) => {
         runningBalance += e.debit - e.credit

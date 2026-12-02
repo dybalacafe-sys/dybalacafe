@@ -7,7 +7,7 @@ import Pagination from '@/components/Pagination'
 import toast from 'react-hot-toast'
 import {
     FiPlus, FiEdit2, FiSlash, FiSearch, FiMapPin,
-    FiShield, FiCheckSquare, FiSquare, FiLayers, FiCheck
+    FiShield, FiLayers, FiCheck
 } from 'react-icons/fi'
 import {
     MODULES, Permissions, ModuleKey, ModulePermission,
@@ -263,8 +263,7 @@ export default function UsersPage() {
 
     const canEdit = (target: User) => {
         if (!can('users', 'edit')) return false
-        if (myRole === 'ADMIN' && target.role === 'SUPER_ADMIN') return false
-        return true
+        return !(myRole === 'ADMIN' && target.role === 'SUPER_ADMIN')
     }
 
     // Apply role & permission plan preset

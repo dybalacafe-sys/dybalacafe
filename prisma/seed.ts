@@ -1,4 +1,3 @@
-import { PrismaClient } from '@prisma/client'
 import { seedOutlets } from './seeds/01-outlets'
 import { seedUsers } from './seeds/02-users'
 import { seedInventory, CATEGORIES, RAW_MATERIALS, FINISHED } from './seeds/03-inventory'

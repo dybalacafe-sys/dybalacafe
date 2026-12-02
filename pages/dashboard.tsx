@@ -5,7 +5,7 @@ import { DashboardSkeleton } from '@/components/Skeleton'
 import Link from 'next/link'
 import {
   FiShoppingCart, FiPackage, FiAlertTriangle, FiBox,
-  FiTrendingUp, FiClock, FiGrid, FiTruck, FiUser
+  FiGrid, FiTruck, FiUser
 } from 'react-icons/fi'
 
 interface StatCardProps {

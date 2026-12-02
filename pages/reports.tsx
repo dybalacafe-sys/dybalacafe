@@ -14,7 +14,7 @@ import {
 ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend, ArcElement)
 
 export default function ReportsPage() {
-  const { token, can, selectedOutlet } = useAuth()
+  const { token, selectedOutlet } = useAuth()
   const [tab, setTab] = useState<'sales' | 'stock' | 'orders' | 'product-sales'>('sales')
   const [reportPage, setReportPage] = useState(1)
   const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10))

@@ -6,10 +6,7 @@ export function isPrismaError(err: unknown): boolean {
   if (typeof record.name === 'string' && record.name.startsWith('PrismaClient')) {
     return true
   }
-  if (typeof record.code === 'string' && /^P\d{4}$/.test(record.code)) {
-    return true
-  }
-  return false
+  return typeof record.code === 'string' && /^P\d{4}$/.test(record.code)
 }
 
 /**
