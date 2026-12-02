@@ -1,4 +1,4 @@
-import test from 'node:test'
+import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import type { NextApiRequest, NextApiResponse } from 'next'
 import { signToken } from '../lib/auth'
@@ -36,7 +36,7 @@ function createMockReqRes({
   return { req, res, getStatus: () => statusCode, getBody: () => jsonBody }
 }
 
-test('Table Session Cancel: enforces ADMIN/SUPER_ADMIN role, empty-session rule, 409 on non-OPEN, and zero inventory side effects', async (t) => {
+test('Table Session Cancel: enforces ADMIN/SUPER_ADMIN role, empty-session rule, 409 on non-OPEN, and zero inventory side effects', async () => {
   const prismaAny = prisma as unknown as Record<string, any>
   const originalUserFindUnique = prismaAny.user.findUnique
   const originalUserOutletFindUnique = prismaAny.userOutlet.findUnique
@@ -115,62 +115,62 @@ test('Table Session Cancel: enforces ADMIN/SUPER_ADMIN role, empty-session rule,
     return fn(tx)
   }
 
-  t.after(() => {
+  try {
+    // 1. STAFF is denied (403) even with FULL_PERMISSIONS
+    currentRole = 'STAFF'
+    const staffToken = signToken({ userId: 10, email: 'staff@test.com', name: 'Staff', role: 'STAFF', permissions: FULL_PERMISSIONS })
+    const staffCall = createMockReqRes({
+      method: 'PATCH',
+      headers: { authorization: `Bearer ${staffToken}` },
+      query: { id: '55' },
+      body: { action: 'cancel', note: 'Mistake' },
+    })
+    await tableSessionDetailHandler(staffCall.req, staffCall.res)
+    assert.equal(staffCall.getStatus(), 403)
+
+    // 2. ADMIN cannot cancel a non-empty session (409)
+    currentRole = 'ADMIN'
+    currentSessionStatus = 'OPEN'
+    currentItemCount = 2
+    const adminToken = signToken({ userId: 10, email: 'admin@test.com', name: 'Admin', role: 'ADMIN', permissions: FULL_PERMISSIONS })
+    const nonEmptyCall = createMockReqRes({
+      method: 'PATCH',
+      headers: { authorization: `Bearer ${adminToken}` },
+      query: { id: '55' },
+      body: { action: 'cancel', note: 'Mistake' },
+    })
+    await tableSessionDetailHandler(nonEmptyCall.req, nonEmptyCall.res)
+    assert.equal(nonEmptyCall.getStatus(), 409)
+
+    // 3. ADMIN succeeds (200) on an empty session and frees table without touching stock or customer
+    currentItemCount = 0
+    const adminCall = createMockReqRes({
+      method: 'PATCH',
+      headers: { authorization: `Bearer ${adminToken}` },
+      query: { id: '55' },
+      body: { action: 'cancel', note: 'Opened wrong table' },
+    })
+    await tableSessionDetailHandler(adminCall.req, adminCall.res)
+    assert.equal(adminCall.getStatus(), 200)
+    assert.equal((adminCall.getBody() as { status: string }).status, 'CANCELLED')
+    assert.equal(lastUpdateData?.['closedById'], 10)
+    assert.equal(lastUpdateData?.['note'], 'Opened wrong table')
+    assert.equal(outletProductUpdated, false)
+    assert.equal(customerUpdated, false)
+
+    // 4. Cancelling an already CANCELLED session returns 409
+    const repeatCall = createMockReqRes({
+      method: 'PATCH',
+      headers: { authorization: `Bearer ${adminToken}` },
+      query: { id: '55' },
+      body: { action: 'cancel' },
+    })
+    await tableSessionDetailHandler(repeatCall.req, repeatCall.res)
+    assert.equal(repeatCall.getStatus(), 409)
+  } finally {
     prismaAny.user.findUnique = originalUserFindUnique
     prismaAny.userOutlet.findUnique = originalUserOutletFindUnique
     prismaAny.tableSession.findUnique = originalSessionFindUnique
     prismaAny.$transaction = originalTransaction
-  })
-
-  // 1. STAFF is denied (403) even with FULL_PERMISSIONS
-  currentRole = 'STAFF'
-  const staffToken = signToken({ userId: 10, email: 'staff@test.com', name: 'Staff', role: 'STAFF', permissions: FULL_PERMISSIONS })
-  const staffCall = createMockReqRes({
-    method: 'PATCH',
-    headers: { authorization: `Bearer ${staffToken}` },
-    query: { id: '55' },
-    body: { action: 'cancel', note: 'Mistake' },
-  })
-  await tableSessionDetailHandler(staffCall.req, staffCall.res)
-  assert.equal(staffCall.getStatus(), 403)
-
-  // 2. ADMIN cannot cancel a non-empty session (409)
-  currentRole = 'ADMIN'
-  currentSessionStatus = 'OPEN'
-  currentItemCount = 2
-  const adminToken = signToken({ userId: 10, email: 'admin@test.com', name: 'Admin', role: 'ADMIN', permissions: FULL_PERMISSIONS })
-  const nonEmptyCall = createMockReqRes({
-    method: 'PATCH',
-    headers: { authorization: `Bearer ${adminToken}` },
-    query: { id: '55' },
-    body: { action: 'cancel', note: 'Mistake' },
-  })
-  await tableSessionDetailHandler(nonEmptyCall.req, nonEmptyCall.res)
-  assert.equal(nonEmptyCall.getStatus(), 409)
-
-  // 3. ADMIN succeeds (200) on an empty session and frees table without touching stock or customer
-  currentItemCount = 0
-  const adminCall = createMockReqRes({
-    method: 'PATCH',
-    headers: { authorization: `Bearer ${adminToken}` },
-    query: { id: '55' },
-    body: { action: 'cancel', note: 'Opened wrong table' },
-  })
-  await tableSessionDetailHandler(adminCall.req, adminCall.res)
-  assert.equal(adminCall.getStatus(), 200)
-  assert.equal((adminCall.getBody() as { status: string }).status, 'CANCELLED')
-  assert.equal(lastUpdateData?.['closedById'], 10)
-  assert.equal(lastUpdateData?.['note'], 'Opened wrong table')
-  assert.equal(outletProductUpdated, false)
-  assert.equal(customerUpdated, false)
-
-  // 4. Cancelling an already CANCELLED session returns 409
-  const repeatCall = createMockReqRes({
-    method: 'PATCH',
-    headers: { authorization: `Bearer ${adminToken}` },
-    query: { id: '55' },
-    body: { action: 'cancel' },
-  })
-  await tableSessionDetailHandler(repeatCall.req, repeatCall.res)
-  assert.equal(repeatCall.getStatus(), 409)
+  }
 })
